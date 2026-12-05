@@ -4,6 +4,7 @@
 #include "hardware/exception.h"
 #include "hardware/structs/scb.h"
 #include "hardware/structs/systick.h"
+#include "hardware/timer.h"
 #include "os_internal.h"
 
 #define XPSR_THUMB          0x01000000u
@@ -47,6 +48,11 @@ void port_start_first_task(void)
     __asm volatile ("svc #0" ::: "memory");
     for (;;) {
     }
+}
+
+uint32_t port_time_us(void)
+{
+    return time_us_32();
 }
 
 void isr_systick(void)

@@ -2,15 +2,16 @@
 
 #include <stddef.h>
 #include <string.h>
+#include "os.h"
 #include "os_internal.h"
 #include "port.h"
 #include "sched.h"
 
 #define CONTROL_PRIVILEGED    0x2u
 #define CONTROL_UNPRIVILEGED  0x3u
-#define IDLE_SLOT             0
 
-static tcb_t task_table[RTOS_MAX_TASKS];
+tcb_t task_table[RTOS_MAX_TASKS];
+volatile uint32_t task_set_generation;
 
 static void idle_task(void *arg)
 {
@@ -27,31 +28,20 @@ static void task_exit_trampoline(void)
 
 void task_table_init(void)
 {
+    static const task_attr_t idle_attr = { .name = "idle", .priority = 0 };
+
     memset(task_table, 0, sizeof task_table);
     for (int i = 0; i < RTOS_MAX_TASKS; i++) {
         task_table[i].id = i;
         task_table[i].state = TASK_UNUSED;
     }
-
-    task_create_internal(idle_task, NULL, 0, false);
+    task_set_generation = 0;
+    task_create_internal(idle_task, NULL, &idle_attr, false);
 }
 
-tcb_t *task_table_get(int id)
+int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr, bool privileged)
 {
-    if (id < 0 || id >= RTOS_MAX_TASKS) {
-        return NULL;
-    }
-    return &task_table[id];
-}
-
-tcb_t *task_idle(void)
-{
-    return &task_table[IDLE_SLOT];
-}
-
-int task_create_internal(task_entry_t entry, void *arg, int priority, bool privileged)
-{
-    if (entry == NULL) {
+    if (entry == NULL || attr == NULL) {
         return -1;
     }
     for (int i = 0; i < RTOS_MAX_TASKS; i++) {
@@ -59,13 +49,24 @@ int task_create_internal(task_entry_t entry, void *arg, int priority, bool privi
         if (t->state != TASK_UNUSED) {
             continue;
         }
-        t->priority = priority;
+        t->name = attr->name;
+        t->priority = attr->priority;
+        t->eff_priority = attr->priority;
         t->entry = entry;
         t->arg = arg;
+        t->period = attr->period;
+        t->rel_deadline = attr->deadline ? attr->deadline : attr->period;
+        t->next_release = os_started ? os_ticks() : 0;
+        t->abs_deadline = t->rel_deadline ? t->next_release + t->rel_deadline : TASK_NO_DEADLINE;
+        t->wake_tick = 0;
+        t->jobs_skipped = 0;
+        t->sched_next = NULL;
+        t->sched_prev = NULL;
         t->control = privileged ? CONTROL_PRIVILEGED : CONTROL_UNPRIVILEGED;
         t->stack[0] = RTOS_STACK_CANARY;
         t->sp = port_init_stack(&t->stack[RTOS_STACK_WORDS], entry, arg, task_exit_trampoline);
         t->state = TASK_READY;
+        task_set_generation++;
         sched_add(t);
         return i;
     }
@@ -79,21 +80,28 @@ void task_exit_internal(tcb_t *t)
     }
     t->state = TASK_UNUSED;
     sched_remove(t);
+    task_set_generation++;
 }
 
-int task_create(task_entry_t entry, void *arg, int priority)
+int task_create_ex(task_entry_t entry, void *arg, const task_attr_t *attr)
 {
     if (!os_started) {
-        return task_create_internal(entry, arg, priority, false);
+        return task_create_internal(entry, arg, attr, false);
     }
     register uint32_t r0 __asm("r0") = (uint32_t)entry;
     register uint32_t r1 __asm("r1") = (uint32_t)arg;
-    register uint32_t r2 __asm("r2") = (uint32_t)priority;
+    register uint32_t r2 __asm("r2") = (uint32_t)attr;
     __asm volatile ("svc #3"
                     : "+r"(r0)
                     : "r"(r1), "r"(r2)
                     : "memory");
     return (int)r0;
+}
+
+int task_create(task_entry_t entry, void *arg, int priority)
+{
+    task_attr_t attr = { .name = NULL, .priority = priority };
+    return task_create_ex(entry, arg, &attr);
 }
 
 void task_yield(void)
@@ -108,6 +116,17 @@ void task_exit(void)
     }
 }
 
+void task_sleep(uint32_t ticks)
+{
+    register uint32_t r0 __asm("r0") = ticks;
+    __asm volatile ("svc #4" : "+r"(r0) : : "memory");
+}
+
+void task_wait_next_period(void)
+{
+    __asm volatile ("svc #5" ::: "memory");
+}
+
 int task_self(void)
 {
     tcb_t *t = os_curr_tcb;
@@ -118,4 +137,20 @@ task_state_t task_state(int id)
 {
     tcb_t *t = task_table_get(id);
     return t ? t->state : TASK_UNUSED;
+}
+
+const tcb_t *task_get(int id)
+{
+    return task_table_get(id);
+}
+
+uint32_t task_release_us(void)
+{
+    return os_tick_to_us(os_curr_tcb->next_release);
+}
+
+uint32_t task_deadline_us(void)
+{
+    tcb_t *t = os_curr_tcb;
+    return t->abs_deadline == TASK_NO_DEADLINE ? UINT32_MAX : os_tick_to_us(t->abs_deadline);
 }

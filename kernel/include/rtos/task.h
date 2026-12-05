@@ -15,15 +15,29 @@ typedef enum {
 
 typedef void (*task_entry_t)(void *arg);
 
+#define TASK_NO_DEADLINE UINT32_MAX
+
 typedef struct tcb {
     uint32_t *sp;
     uint32_t control;
 
     int id;
     int priority;
+    int eff_priority;
     volatile task_state_t state;
     task_entry_t entry;
     void *arg;
+    const char *name;
+
+    uint32_t period;
+    uint32_t rel_deadline;
+    uint32_t next_release;
+    uint32_t abs_deadline;
+    uint32_t wake_tick;
+    uint32_t jobs_skipped;
+
+    struct tcb *sched_next;
+    struct tcb *sched_prev;
 
     uint32_t stack[RTOS_STACK_WORDS] __attribute__((aligned(8)));
 } tcb_t;
