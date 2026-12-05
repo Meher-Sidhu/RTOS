@@ -86,7 +86,9 @@ static int effective_priority(const tcb_t *t)
 }
 #endif
 
-static void reassign_all(void)
+/* Rare (task set changed), so kept out of line: inlined, its register use
+ * would slow every sched_add(). */
+static __attribute__((noinline)) void reassign_all(void)
 {
     bool was_queued[RTOS_MAX_TASKS];
 
@@ -125,7 +127,7 @@ void sched_add(tcb_t *t)
     if (seen_generation != task_set_generation) {
         reassign_all();
     }
-    if (t == task_idle() || queued(t)) {
+    if (task_is_idle(t) || queued(t)) {
         return;
     }
     link(t);
@@ -138,16 +140,92 @@ void sched_remove(tcb_t *t)
     }
 }
 
-tcb_t *sched_pick_next(tcb_t *curr)
+/* The rings hold READY tasks only, oldest at the head: a task leaves its
+ * ring when chosen to run and rejoins at the tail when switched out, so equal
+ * tasks take turns in FIFO order across both cores. A head can still be
+ * unusable for this core (pinned elsewhere, or still being switched out), so
+ * each ring is walked to the first task this core can take. */
+
+static bool keeps(const tcb_t *curr)
 {
-    if (ready_bits == 0) {
-        return task_idle();
+    return curr != NULL && !task_is_idle(curr) && curr->state == TASK_RUNNING;
+}
+
+bool sched_preempt_needed(const tcb_t *curr, int core)
+{
+    uint32_t bits = ready_bits;
+
+    if (keeps(curr)) {
+        bits &= ~((2u << curr->eff_priority) - 1u);
     }
-    int top = 31 - __builtin_clz(ready_bits);
+    while (bits != 0) {
+        int top = 31 - __builtin_clz(bits);
+        tcb_t *h = heads[top];
+        tcb_t *t = h;
+        do {
+            if (task_allowed_on(t, core)) {
+                return true;
+            }
+            t = t->sched_next;
+        } while (t != h);
+        bits &= ~(1u << top);
+    }
+    return false;
+}
+
+static tcb_t *first_takeable(tcb_t *h, int core)
+{
+    tcb_t *t = h;
+    do {
+        if (sched_can_take(t, core)) {
+            return t;
+        }
+        t = t->sched_next;
+    } while (t != h);
+    return NULL;
+}
+
+/* Levels below `floor` lose to curr. Walks past levels with nothing this
+ * core can take; only reached when the top head is unusable. */
+static __attribute__((noinline)) tcb_t *pick_slow(tcb_t *curr, int core, int floor, uint32_t bits)
+{
+    while (bits != 0) {
+        int top = 31 - __builtin_clz(bits);
+        if (top < floor) {
+            break;
+        }
+        tcb_t *t = first_takeable(heads[top], core);
+        if (t != NULL) {
+            return t;
+        }
+        bits &= ~(1u << top);
+    }
+    return floor >= 0 ? curr : task_idle(core);
+}
+
+/* Highest level first. curr keeps the core unless a task at a higher level,
+ * or at its own level, can take it. The common case is the head of the top
+ * level, which on one core is always takeable. */
+tcb_t *sched_pick_next(tcb_t *curr, int core)
+{
+    int floor = keeps(curr) ? curr->eff_priority : -1;
+    uint32_t bits = ready_bits;
+
+    if (bits == 0) {
+        return floor >= 0 ? curr : task_idle(core);
+    }
+    int top = 31 - __builtin_clz(bits);
+    if (top < floor) {
+        return curr;
+    }
     tcb_t *h = heads[top];
-    if (h == curr && h->sched_next != h) {
-        h = h->sched_next;
-        heads[top] = h;
+    if (sched_can_take(h, core)) {
+        return h;
     }
-    return h;
+    return pick_slow(curr, core, floor, bits);
+}
+
+bool sched_better(const tcb_t *a, const tcb_t *b)
+{
+    return a->eff_priority > b->eff_priority;
 }

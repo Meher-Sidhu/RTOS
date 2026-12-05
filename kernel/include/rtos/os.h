@@ -16,6 +16,8 @@ typedef struct {
     os_stat_t sleep_insert;
     uint32_t ticks;
     uint32_t switches;
+    uint32_t migrations;
+    uint32_t ipis;
     uint32_t prio_inversions;
     uint32_t deadline_inversions;
 } os_trace_t;
@@ -27,6 +29,16 @@ uint32_t os_ticks(void);
 uint32_t os_tick_to_us(uint32_t tick);
 
 void os_tick_hook(uint32_t tick);
+
+/* Core the caller is running on. A task can migrate right after this returns
+ * unless it is pinned with an affinity of one core. */
+int os_core(void);
+
+/* Short critical section shared by both cores: interrupts off on this core
+ * and a hardware spinlock against the other one. Not nestable; keep it to a
+ * few hundred cycles and never block or call into the kernel inside it. */
+uint32_t os_critical_enter(void);
+void os_critical_exit(uint32_t saved);
 
 const os_trace_t *os_trace_get(void);
 void os_trace_reset(void);

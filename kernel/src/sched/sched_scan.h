@@ -6,30 +6,47 @@
 #include "os_internal.h"
 #include "sched.h"
 
-static inline bool scan_ready(const tcb_t *t)
+/* Table-scan schedulers. better(a, b) is true if a should run before b;
+ * ties go to the task READY longest, so equal tasks take turns in FIFO order
+ * across both cores. */
+
+static inline bool scan_keeps(const tcb_t *curr)
 {
-    return t->state == TASK_READY || t->state == TASK_RUNNING;
+    return curr != NULL && !task_is_idle(curr) && curr->state == TASK_RUNNING;
 }
 
-#define SCAN_PICK(curr, better)                                              \
+#define SCAN_PICK(curr, core, better)                                        \
     do {                                                                     \
-        tcb_t *idle_ = task_idle();                                          \
         tcb_t *best_ = NULL;                                                 \
-        int start_ = (curr) != NULL ? (curr)->id : 0;                        \
-        for (int k_ = 1; k_ <= RTOS_MAX_TASKS; k_++) {                       \
-            int i_ = start_ + k_;                                            \
-            if (i_ >= RTOS_MAX_TASKS) {                                      \
-                i_ -= RTOS_MAX_TASKS;                                        \
-            }                                                                \
+        for (int i_ = 0; i_ < RTOS_MAX_TASKS; i_++) {                        \
             tcb_t *t_ = task_table_get(i_);                                  \
-            if (t_ == idle_ || !scan_ready(t_)) {                            \
+            if (task_is_idle(t_) || !sched_can_take(t_, core)) {             \
                 continue;                                                    \
             }                                                                \
-            if (best_ == NULL || better(t_, best_)) {                        \
+            if (best_ == NULL || better(t_, best_) ||                        \
+                (!better(best_, t_) && ready_before(t_, best_))) {           \
                 best_ = t_;                                                  \
             }                                                                \
         }                                                                    \
-        return best_ != NULL ? best_ : idle_;                                \
+        if (scan_keeps(curr) && (best_ == NULL || better((curr), best_))) {  \
+            return (curr);                                                   \
+        }                                                                    \
+        return best_ != NULL ? best_ : task_idle(core);                      \
+    } while (0)
+
+#define SCAN_PREEMPT(curr, core, better)                                     \
+    do {                                                                     \
+        bool keep_ = scan_keeps(curr);                                       \
+        for (int i_ = 0; i_ < RTOS_MAX_TASKS; i_++) {                        \
+            tcb_t *t_ = task_table_get(i_);                                  \
+            if (task_is_idle(t_) || t_ == (curr) || !sched_wants(t_, core)) { \
+                continue;                                                    \
+            }                                                                \
+            if (!keep_ || better(t_, (curr))) {                              \
+                return true;                                                 \
+            }                                                                \
+        }                                                                    \
+        return false;                                                        \
     } while (0)
 
 #define SCAN_NO_STATE                                                        \

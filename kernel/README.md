@@ -1,0 +1,84 @@
+# Kernel
+
+Preemptive RTOS for the RP2040 that runs tasks on both Cortex-M0+ cores.
+
+## Configuration (`include/rtos/rtos_config.h`)
+
+| macro | default | meaning |
+|---|---|---|
+| `RTOS_NUM_CORES` | 2 | 1 = core 0 only, 2 = both cores |
+| `RTOS_MAX_TASKS` | 8 | task slots, **including one idle task per core** |
+| `RTOS_STACK_WORDS` | 256 | stack per task |
+| `RTOS_TICK_HZ` | 1000 | SysTick rate on each core |
+
+The scheduler is chosen at build time with `-DRTOS_SCHED=<name>` (see `bench/README.md`).
+
+## How the two cores are used
+
+- **One global ready set.** Either core can run any task unless the task is pinned. All
+  kernel state is protected by one hardware spinlock (`PICO_SPINLOCK_ID_OS1`), taken with
+  interrupts off.
+- **Per core:** a SysTick, an idle task (slot 0 = core 0, slot 1 = core 1), and a current
+  task (`os_curr_tcb[core]`). Core 0's tick also advances time and wakes sleeping tasks.
+  Each core time-slices its own task.
+- **Any core can choose a task for any core.** Choosing a task marks it `TASK_RUNNING`,
+  which reserves it. The other core is told through the SIO FIFO (`SIO_IRQ_PROCn`) and
+  switches to it in PendSV.
+- **Placement.** When a task becomes ready (created, woken, released), the core running
+  the weaker task is preempted first. New work goes to an idle core rather than
+  displacing a running task.
+- **Fair sharing among equals.** Equal-priority tasks run oldest-ready first. A running
+  task leaves the ready queue and goes to the back of it when switched out. This keeps
+  time-slicing even across both cores.
+- **No half-saved contexts.** A task is `on_cpu` from the moment PendSV loads it until
+  PendSV has saved it again. The other core never resumes a task that is still being
+  switched out. If it wanted that task, the saving core interrupts it once the task is
+  free.
+- **Start-up.** `os_start()` launches core 1 with `multicore_launch_core1()`. Both cores
+  then enter the scheduler. Code that uses the inter-core FIFO itself (for example
+  `multicore_lockout`) conflicts with the kernel's inter-core interrupts.
+
+## API additions for SMP
+
+```c
+task_attr_t attr = { .name = "audio", .priority = 5, .affinity = TASK_CORE(1) };
+task_create_ex(audio_task, NULL, &attr);   /* pinned to core 1; 0 = any core */
+
+int c = os_core();                         /* core the caller is on right now */
+
+uint32_t s = os_critical_enter();          /* excludes both cores */
+shared = update(shared);
+os_critical_exit(s);
+```
+
+- `save_and_disable_interrupts()` is **not** mutual exclusion any more: the other core
+  keeps running. Use `os_critical_enter()`/`os_critical_exit()` for data shared between
+  tasks. It is not nestable, and you must not block or make kernel calls inside it.
+- A single-producer/single-consumer ring of `volatile` words is still safe without a lock:
+  the M0+ has no caches and does not reorder stores.
+- `task_self()`, `task_release_us()` and `task_deadline_us()` are safe to call while a
+  task migrates. The value of `os_core()` can change as soon as it returns unless the task
+  is pinned.
+
+## Scheduler interface (`include/rtos/sched.h`)
+
+Policies implement `sched_add`, `sched_remove`, `sched_pick_next(curr, core)`,
+`sched_preempt_needed(curr, core)` and `sched_better(a, b)`. They are called with the
+kernel lock held. A candidate must satisfy `sched_can_take(t, core)`: it is READY,
+allowed on that core, and not still being switched out.
+
+## Testing in the emulator
+
+rp2040js emulates only core 0. `tools/emu/dualcore.mjs` adds core 1 for `run.mjs`:
+- core 1's own NVIC, SysTick, SCB, hardware divider and interpolators;
+- the SIO CPUID register, the inter-core FIFOs and their interrupts;
+- SEV/WFE events between the cores;
+- the bootrom's core 1 launch handshake.
+
+The cores advance one instruction each per step.
+
+- `kernel_tests_<sched>`: two-core tests (parallel progress, affinity, cross-core
+  critical section, `task_self` across migrations).
+- `kernel_tests_1core_<sched>`: the same kernel built with `RTOS_NUM_CORES=1`.
+- `context_switch_demo_<sched>`: register integrity while tasks migrate, and equal CPU
+  time for equal-priority workers.

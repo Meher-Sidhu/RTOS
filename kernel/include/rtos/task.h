@@ -1,6 +1,7 @@
 #ifndef TASK_H
 #define TASK_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "rtos_config.h"
@@ -35,12 +36,25 @@ typedef struct tcb {
     uint32_t abs_deadline;
     uint32_t wake_tick;
     uint32_t jobs_skipped;
+    /* Order in which tasks last became READY; equal tasks run oldest first. */
+    uint32_t ready_seq;
+
+    /* Bit n set: may run on core n. */
+    uint32_t affinity;
+    /* Core this task last ran on, -1 before it first runs. */
+    volatile int8_t core;
+    /* Its context is live on a core: set when PendSV switches it in, cleared
+     * once PendSV has saved it again. A READY task with on_cpu set is still
+     * being switched out and must not be started on another core yet. */
+    volatile bool on_cpu;
 
     struct tcb *sched_next;
     struct tcb *sched_prev;
     struct tcb *sleep_next;
 
-    uint32_t stack[RTOS_STACK_WORDS] __attribute__((aligned(8)));
+    /* Lowest word of this task's stack. Stacks live in a separate array so an
+     * overflow hits the guard words, not the kernel's links in this TCB. */
+    uint32_t *stack;
 } tcb_t;
 
 #define TCB_OFFSET_SP       0

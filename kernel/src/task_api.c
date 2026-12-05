@@ -11,6 +11,10 @@
 #define CONTROL_UNPRIVILEGED  0x3u
 
 tcb_t task_table[RTOS_MAX_TASKS];
+_Static_assert(RTOS_STACK_GUARD_WORDS > 0 && RTOS_STACK_GUARD_WORDS < RTOS_STACK_WORDS / 4,
+               "stack guard must be a small part of the stack");
+
+static uint32_t task_stacks[RTOS_MAX_TASKS][RTOS_STACK_WORDS] __attribute__((aligned(8)));
 volatile uint32_t task_set_generation;
 
 static void idle_task(void *arg)
@@ -28,7 +32,7 @@ static void task_exit_trampoline(void)
 
 void task_table_init(void)
 {
-    static const task_attr_t idle_attr = { .name = "idle", .priority = 0 };
+    static const char *const idle_names[] = { "idle0", "idle1" };
 
     memset(task_table, 0, sizeof task_table);
     for (int i = 0; i < RTOS_MAX_TASKS; i++) {
@@ -36,17 +40,27 @@ void task_table_init(void)
         task_table[i].state = TASK_UNUSED;
     }
     task_set_generation = 0;
-    task_create_internal(idle_task, NULL, &idle_attr, false);
+    /* Free slots are taken lowest first, so idle task c lands in slot c. */
+    for (int c = 0; c < RTOS_NUM_CORES; c++) {
+        task_attr_t idle_attr = { .name = idle_names[c], .priority = 0, .affinity = TASK_CORE(c) };
+        task_create_internal(idle_task, NULL, &idle_attr, false);
+    }
 }
 
 int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr, bool privileged)
 {
-    if (entry == NULL || attr == NULL) {
+    if (entry == NULL || attr == NULL || attr->priority < 0 || attr->priority > RTOS_MAX_PRIORITY) {
+        return -1;
+    }
+    uint32_t affinity = attr->affinity == TASK_ANY_CORE ? CORE_MASK_ALL : attr->affinity;
+    if ((affinity & ~CORE_MASK_ALL) != 0) {
         return -1;
     }
     for (int i = 0; i < RTOS_MAX_TASKS; i++) {
         tcb_t *t = &task_table[i];
-        if (t->state != TASK_UNUSED) {
+        /* An exited task's slot is reused only once its core has saved it
+         * and left its stack. */
+        if (t->state != TASK_UNUSED || t->on_cpu) {
             continue;
         }
         t->name = attr->name;
@@ -57,18 +71,23 @@ int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr,
         t->period = attr->period;
         t->rel_deadline = attr->deadline ? attr->deadline : attr->period;
         t->next_release = os_started ? os_ticks() : 0;
-        t->abs_deadline = t->rel_deadline ? t->next_release + t->rel_deadline : TASK_NO_DEADLINE;
+        t->abs_deadline = t->rel_deadline ? deadline_at(t->next_release, t->rel_deadline)
+                                          : TASK_NO_DEADLINE;
         t->wake_tick = 0;
         t->jobs_skipped = 0;
         t->sched_next = NULL;
         t->sched_prev = NULL;
         t->sleep_next = NULL;
-        t->control = privileged ? CONTROL_PRIVILEGED : CONTROL_UNPRIVILEGED;
-        t->stack[0] = RTOS_STACK_CANARY;
+        t->affinity = affinity;
+        t->core = -1;
+        t->control = (privileged || RTOS_TASKS_PRIVILEGED) ? CONTROL_PRIVILEGED : CONTROL_UNPRIVILEGED;
+        t->stack = task_stacks[i];
+        for (int g = 0; g < RTOS_STACK_GUARD_WORDS; g++) {
+            t->stack[g] = RTOS_STACK_CANARY;
+        }
         t->sp = port_init_stack(&t->stack[RTOS_STACK_WORDS], entry, arg, task_exit_trampoline);
-        t->state = TASK_READY;
         task_set_generation++;
-        sched_add(t);
+        task_make_ready(t);
         return i;
     }
     return -1;
@@ -76,7 +95,7 @@ int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr,
 
 void task_exit_internal(tcb_t *t)
 {
-    if (t == NULL || t == task_idle()) {
+    if (t == NULL || task_is_idle(t)) {
         return;
     }
     t->state = TASK_UNUSED;
@@ -130,7 +149,7 @@ void task_wait_next_period(void)
 
 int task_self(void)
 {
-    tcb_t *t = os_curr_tcb;
+    tcb_t *t = os_current();
     return t ? t->id : -1;
 }
 
@@ -147,11 +166,11 @@ const tcb_t *task_get(int id)
 
 uint32_t task_release_us(void)
 {
-    return os_tick_to_us(os_curr_tcb->next_release);
+    return os_tick_to_us(os_current()->next_release);
 }
 
 uint32_t task_deadline_us(void)
 {
-    tcb_t *t = os_curr_tcb;
+    tcb_t *t = os_current();
     return t->abs_deadline == TASK_NO_DEADLINE ? UINT32_MAX : os_tick_to_us(t->abs_deadline);
 }

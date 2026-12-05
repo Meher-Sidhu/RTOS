@@ -75,10 +75,15 @@ static void monitor(void *arg)
     else if (!created_from_task_ran)   fail = "task created from task never ran";
     else if (worker_errors != 0)       fail = "register corruption detected";
     else if (yield_count == 0)         fail = "yielder never ran";
+    uint32_t lo = UINT32_MAX, hi = 0;
     for (int i = 0; i < 3 && !fail; i++) {
         if (worker_count[i] == 0)                    fail = "a worker never ran";
         if (task_state(worker_ids[i]) == TASK_FAULTED) fail = "a worker overflowed its stack";
+        lo = worker_count[i] < lo ? worker_count[i] : lo;
+        hi = worker_count[i] > hi ? worker_count[i] : hi;
     }
+    /* Equal-priority workers share the CPUs evenly, on one core or two. */
+    if (!fail && hi > lo + lo / 5)     fail = "equal-priority workers got unequal CPU time";
 
     printf("counts: W0=%lu W1=%lu W2=%lu yields=%lu errors=%lu\n",
            (unsigned long)worker_count[0], (unsigned long)worker_count[1],

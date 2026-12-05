@@ -6,9 +6,29 @@
 #include "port.h"
 #include "sched.h"
 
-tcb_t *volatile os_curr_tcb = NULL;
-tcb_t *volatile os_next_tcb = NULL;
+/* SMP model
+ *
+ * Both cores schedule from one global ready set under one kernel lock
+ * (port_lock). Each core has its own SysTick, idle task and current task;
+ * core 0's tick also advances time and wakes sleepers.
+ *
+ * Any core can choose the next task for any core: choosing marks the task
+ * RUNNING (reserving it) and sets os_next_tcb[core]; that core then switches
+ * to it in PendSV, pended locally or by an inter-core interrupt (port_ipi).
+ * When the ready set gains work, the core running the weaker task is
+ * preempted first, so new work lands on an idle core instead of displacing
+ * a running task.
+ *
+ * A task stays on_cpu from the moment PendSV loads it until PendSV has saved
+ * it again, so a task switched out (or blocked) on one core can't be resumed
+ * on the other from a half-saved context. A core that wanted such a task
+ * sets kick_wanted, and the core saving it interrupts it once it is free.
+ */
+
+tcb_t *volatile os_curr_tcb[RTOS_NUM_CORES];
+tcb_t *volatile os_next_tcb[RTOS_NUM_CORES];
 volatile bool os_started = false;
+uint32_t os_ready_seq;
 
 static volatile uint32_t os_tick_count = 0;
 static uint32_t os_start_us = 0;
@@ -16,6 +36,13 @@ static uint32_t os_start_us = 0;
 static os_trace_t trace;
 static tcb_t *sleep_head;
 static uint32_t cycle_bias;
+/* Set when a core switched a task in after more than half of its current
+ * tick had gone, so the next tick doesn't take its slice away after only a
+ * fraction of it. Slices then last 0.5-1.5 ticks, 1 on average. */
+static bool slice_fresh[RTOS_NUM_CORES];
+#if RTOS_NUM_CORES > 1
+static volatile bool kick_wanted[RTOS_NUM_CORES];
+#endif
 
 __attribute__((weak)) void os_tick_hook(uint32_t tick)
 {
@@ -42,44 +69,51 @@ static uint32_t cycles_since(uint32_t mark)
 }
 #endif
 
-static tcb_t *pick(tcb_t *curr)
+static tcb_t *pick(int core, tcb_t *curr)
 {
 #ifdef RTOS_TRACE
     uint32_t mark = port_cycle_mark();
-    tcb_t *next = sched_pick_next(curr);
+    tcb_t *next = sched_pick_next(curr, core);
     stat_add(&trace.pick, cycles_since(mark));
-    return next;
 #else
-    return sched_pick_next(curr);
+    tcb_t *next = sched_pick_next(curr, core);
 #endif
+#if RTOS_NUM_CORES > 1
+    /* Something better is still being switched out on the other core. */
+    if (sched_preempt_needed(next, core)) {
+        kick_wanted[core] = true;
+    }
+#endif
+    return next;
 }
 
 #ifdef RTOS_TRACE
-static void check_inversions(tcb_t *next)
+/* An inversion: a READY task this core could run outranks the one it chose.
+ * Tasks running on the other core are not counted. */
+static void check_inversions(int core, tcb_t *next)
 {
-    tcb_t *idle = task_idle();
     int max_prio = -1;
     uint32_t min_deadline = TASK_NO_DEADLINE;
 
     for (int i = 0; i < RTOS_MAX_TASKS; i++) {
         tcb_t *t = task_table_get(i);
-        if (t == idle || (t->state != TASK_READY && t->state != TASK_RUNNING)) {
+        if (task_is_idle(t) || (t != next && !sched_wants(t, core))) {
             continue;
         }
         if (t->priority > max_prio) {
             max_prio = t->priority;
         }
-        if (t->abs_deadline < min_deadline) {
+        if (deadline_before(t->abs_deadline, min_deadline)) {
             min_deadline = t->abs_deadline;
         }
     }
-    if (next == idle || max_prio < 0) {
+    if (task_is_idle(next) || max_prio < 0) {
         return;
     }
     if (next->priority < max_prio) {
         trace.prio_inversions++;
     }
-    if (next->abs_deadline > min_deadline) {
+    if (deadline_before(min_deadline, next->abs_deadline)) {
         trace.deadline_inversions++;
     }
 }
@@ -87,10 +121,17 @@ static void check_inversions(tcb_t *next)
 
 void os_init(void)
 {
-    os_curr_tcb = NULL;
-    os_next_tcb = NULL;
+    for (int c = 0; c < RTOS_NUM_CORES; c++) {
+        os_curr_tcb[c] = NULL;
+        os_next_tcb[c] = NULL;
+        slice_fresh[c] = false;
+#if RTOS_NUM_CORES > 1
+        kick_wanted[c] = false;
+#endif
+    }
     os_started = false;
     os_tick_count = 0;
+    os_ready_seq = 0;
     sleep_head = NULL;
     os_trace_reset();
     sched_init();
@@ -100,11 +141,8 @@ void os_init(void)
 void os_start(void)
 {
     os_start_us = port_time_us();
-    port_init();
-    uint32_t a = port_cycle_mark();
-    cycle_bias = port_cycle_delta(a, port_cycle_mark());
     os_started = true;
-    port_start_first_task();
+    port_start();
 }
 
 uint32_t os_ticks(void)
@@ -117,6 +155,29 @@ uint32_t os_tick_to_us(uint32_t tick)
     return os_start_us + tick * (1000000u / RTOS_TICK_HZ);
 }
 
+int os_core(void)
+{
+    return port_core_id();
+}
+
+uint32_t os_critical_enter(void)
+{
+#if RTOS_NUM_CORES > 1
+    return port_spin_lock(PORT_CRITICAL_SPINLOCK);
+#else
+    return save_and_disable_interrupts();
+#endif
+}
+
+void os_critical_exit(uint32_t saved)
+{
+#if RTOS_NUM_CORES > 1
+    port_spin_unlock(PORT_CRITICAL_SPINLOCK, saved);
+#else
+    restore_interrupts(saved);
+#endif
+}
+
 const os_trace_t *os_trace_get(void)
 {
     return &trace;
@@ -127,20 +188,147 @@ void os_trace_reset(void)
     memset(&trace, 0, sizeof trace);
 }
 
-void os_request_switch(tcb_t *next)
+tcb_t *os_current(void)
 {
-    tcb_t *curr = os_curr_tcb;
+    uint32_t saved = save_and_disable_interrupts();
+    tcb_t *t = os_curr_tcb[port_core_id()];
+    restore_interrupts(saved);
+    return t;
+}
 
-    if (next == curr) {
-        return;
+/* Make `next` the task `core` runs, on behalf of the calling core `me`.
+ * Returns true if that differs from the task `core` is running now. */
+static bool switch_core(int me, int core, tcb_t *next)
+{
+    tcb_t *curr = os_curr_tcb[core];
+    tcb_t *chosen = os_next_tcb[core];
+
+    if (next == chosen) {
+        return next != curr;
     }
-    if (curr != NULL && curr->state == TASK_RUNNING) {
-        curr->state = TASK_READY;
+    if (chosen != NULL && chosen->state == TASK_RUNNING && !task_is_idle(chosen)) {
+        task_make_ready(chosen);
+    } else if (chosen != NULL && chosen->state == TASK_RUNNING) {
+        chosen->state = TASK_READY;
     }
+    sched_remove(next);
     next->state = TASK_RUNNING;
-    os_next_tcb = next;
+    os_next_tcb[core] = next;
+    if (next == curr) {
+        return false;
+    }
     trace.switches++;
-    port_pend_switch();
+    if (core == me) {
+        port_pend_switch();
+    } else {
+        trace.ipis++;
+        port_ipi(core);
+    }
+    return true;
+}
+
+/* Re-run the policy for `core`. Its current task is os_next_tcb[core]. */
+static bool repick(int me, int core)
+{
+    return switch_core(me, core, pick(core, os_next_tcb[core]));
+}
+
+#if RTOS_NUM_CORES > 1
+static bool vacant(const tcb_t *t)
+{
+    return task_is_idle(t) || t->state != TASK_RUNNING;
+}
+
+/* True if core a runs a weaker task than core b (idle or blocked is weakest). */
+static bool runs_weaker(int a, int b)
+{
+    tcb_t *ta = os_next_tcb[a];
+    tcb_t *tb = os_next_tcb[b];
+
+    if (ta == NULL || vacant(tb)) {
+        return false;
+    }
+    return vacant(ta) || sched_better(tb, ta);
+}
+
+static void preempt_if_needed(int me, int core)
+{
+    tcb_t *running = os_next_tcb[core];
+    if (running != NULL && sched_preempt_needed(running, core)) {
+        repick(me, core);
+    }
+}
+#endif
+
+/* Re-run the policy after the ready set or this core's task changed.
+ * repick_self: this core's task blocked, yielded or used up its slice, so
+ * choose again even if nothing strictly better is waiting. mid_tick: called
+ * outside the tick, so a task switched in late in the tick keeps the CPU
+ * through the next one. */
+static void reschedule(int me, bool repick_self, bool mid_tick)
+{
+#if RTOS_NUM_CORES > 1
+    int other = me ^ 1;
+    bool other_first = runs_weaker(other, me);
+    if (other_first) {
+        preempt_if_needed(me, other);
+    }
+#endif
+    if (repick_self || sched_preempt_needed(os_next_tcb[me], me)) {
+        bool switched = repick(me, me);
+        if (mid_tick) {
+            slice_fresh[me] = switched && port_tick_past_half();
+        }
+    }
+#if RTOS_NUM_CORES > 1
+    if (!other_first) {
+        preempt_if_needed(me, other);
+    }
+#endif
+}
+
+tcb_t *os_switch_context(uint32_t *saved_sp)
+{
+    int core = port_core_id();
+    uint32_t saved = port_lock();
+    tcb_t *prev = os_curr_tcb[core];
+    tcb_t *next = os_next_tcb[core];
+
+    if (prev != NULL) {
+        prev->sp = saved_sp;
+        prev->on_cpu = false;
+    }
+    if (next->core != core && next->core >= 0) {
+        trace.migrations++;
+    }
+    next->on_cpu = true;
+    next->core = (int8_t)core;
+    os_curr_tcb[core] = next;
+#if RTOS_NUM_CORES > 1
+    /* prev may be what another core was waiting for. */
+    for (int c = 0; c < RTOS_NUM_CORES; c++) {
+        if (c != core && kick_wanted[c]) {
+            kick_wanted[c] = false;
+            trace.ipis++;
+            port_ipi(c);
+        }
+    }
+#endif
+    port_unlock(saved);
+    return next;
+}
+
+/* Fault the running task if it ran past its stack guard. Its context is
+ * never restored and its slot is not reused. Returns true if it faulted. */
+static bool check_stack(tcb_t *t)
+{
+    if (t == NULL || task_is_idle(t) || t->state != TASK_RUNNING || task_stack_ok(t)) {
+        return false;
+    }
+    t->state = TASK_FAULTED;
+    sched_remove(t);
+    task_set_generation++;
+    return true;
 }
 
 static void sleep_insert(tcb_t *t)
@@ -174,8 +362,7 @@ static void wake_due(uint32_t now)
         tcb_t *t = sleep_head;
         sleep_head = t->sleep_next;
         t->sleep_next = NULL;
-        t->state = TASK_READY;
-        sched_add(t);
+        task_make_ready(t);
     }
 }
 
@@ -192,7 +379,7 @@ static void next_period(tcb_t *t)
         t->next_release += behind * t->period;
         t->jobs_skipped += behind;
     }
-    t->abs_deadline = t->next_release + t->rel_deadline;
+    t->abs_deadline = deadline_at(t->next_release, t->rel_deadline);
     if ((int32_t)(t->next_release - now) > 0) {
         block_until(t, t->next_release);
     }
@@ -201,65 +388,117 @@ static void next_period(tcb_t *t)
 void os_tick(void)
 {
     uint32_t mark = port_cycle_mark();
-    uint32_t now = ++os_tick_count;
-    tcb_t *curr = os_curr_tcb;
+    int me = port_core_id();
+    uint32_t saved = port_lock();
+    uint32_t now = os_tick_count;
 
-    if (now == 1) {
-        os_start_us = port_time_us() - 1000000u / RTOS_TICK_HZ;
+    if (me == 0) {
+        now = ++os_tick_count;
+        if (now == 1) {
+            os_start_us = port_time_us() - 1000000u / RTOS_TICK_HZ;
+        }
+        if (os_curr_tcb[me] != NULL) {
+            wake_due(now);
+        }
     }
-    if (curr == NULL) {
+    if (os_curr_tcb[me] == NULL) {
+        port_unlock(saved);
         return;
     }
-    wake_due(now);
-    if (curr->stack[0] != RTOS_STACK_CANARY && curr->state == TASK_RUNNING) {
-        curr->state = TASK_FAULTED;
-        sched_remove(curr);
+    check_stack(os_curr_tcb[me]);
+    tcb_t *curr = os_next_tcb[me];
+    /* Switched in mid-tick: let it keep the CPU for one full tick. */
+    bool keep = slice_fresh[me] && curr->state == TASK_RUNNING && !sched_preempt_needed(curr, me);
+    reschedule(me, !keep, false);
+    slice_fresh[me] = false;
+    /* Another core may have chosen a task for this one; switch now rather
+     * than when its interrupt arrives. */
+    if (os_next_tcb[me] != os_curr_tcb[me]) {
+        port_pend_switch();
     }
-    tcb_t *next = pick(curr);
-    os_request_switch(next);
 #ifdef RTOS_TRACE
     stat_add(&trace.tick, cycles_since(mark));
     trace.ticks++;
-    check_inversions(next);
+    check_inversions(me, os_next_tcb[me]);
 #else
     (void)mark;
 #endif
-    os_tick_hook(now);
+    port_unlock(saved);
+    if (me == 0) {
+        os_tick_hook(now);
+    }
+}
+
+void os_ipi(void)
+{
+    int me = port_core_id();
+    uint32_t saved = port_lock();
+
+    if (os_curr_tcb[me] != NULL) {
+        if (os_next_tcb[me] != os_curr_tcb[me]) {
+            /* The other core chose a task for this one. */
+            port_pend_switch();
+            slice_fresh[me] = port_tick_past_half();
+        }
+        reschedule(me, false, true);
+    }
+    port_unlock(saved);
 }
 
 void os_svc_dispatch(uint32_t *frame)
 {
     uint8_t svc_number = ((uint8_t *)frame[6])[-2];
-    tcb_t *curr = os_curr_tcb;
+    int me = port_core_id();
+    uint32_t saved = port_lock();
+    tcb_t *curr = os_curr_tcb[me];
+
+    if (svc_number != SVC_START && check_stack(curr)) {
+        reschedule(me, true, true);
+        port_unlock(saved);
+        return;
+    }
 
     switch (svc_number) {
     case SVC_START:
-        os_curr_tcb = NULL;
-        os_request_switch(pick(NULL));
+        if (me == 0) {
+            /* Cost of reading the cycle counter, now that SysTick runs. */
+            uint32_t a = port_cycle_mark();
+            cycle_bias = port_cycle_delta(a, port_cycle_mark());
+        }
+        os_curr_tcb[me] = NULL;
+        os_next_tcb[me] = NULL;
+        switch_core(me, me, pick(me, NULL));
         break;
     case SVC_YIELD:
-        os_request_switch(pick(curr));
+        reschedule(me, true, true);
         break;
     case SVC_EXIT:
         task_exit_internal(curr);
-        os_request_switch(pick(curr));
+        reschedule(me, true, true);
         break;
     case SVC_CREATE:
         frame[0] = (uint32_t)task_create_internal((task_entry_t)frame[0], (void *)frame[1],
                                                   (const task_attr_t *)frame[2], false);
+        /* A new task that outranks a running one starts now, not at the
+         * next tick: on the core running the weaker task. */
+        reschedule(me, false, true);
         break;
-    case SVC_SLEEP:
-        if (frame[0] > 0) {
-            block_until(curr, os_tick_count + frame[0]);
+    case SVC_SLEEP: {
+        /* Wake times are compared as signed tick differences. */
+        uint32_t ticks = frame[0] > (uint32_t)INT32_MAX ? (uint32_t)INT32_MAX : frame[0];
+        if (ticks > 0) {
+            block_until(curr, os_tick_count + ticks);
         }
-        os_request_switch(pick(curr));
+        reschedule(me, true, true);
         break;
+    }
     case SVC_WAIT_PERIOD:
         next_period(curr);
-        os_request_switch(pick(curr));
+        reschedule(me, true, true);
         break;
     default:
         frame[0] = (uint32_t)-1;
         break;
     }
+    port_unlock(saved);
 }

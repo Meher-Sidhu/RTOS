@@ -2,6 +2,7 @@
 #define OS_INTERNAL_H
 
 #include <stdbool.h>
+#include "sched.h"
 #include "task.h"
 #include "task_api.h"
 
@@ -14,14 +15,23 @@ enum {
     SVC_WAIT_PERIOD = 5,
 };
 
-extern tcb_t *volatile os_curr_tcb;
-extern tcb_t *volatile os_next_tcb;
+_Static_assert(RTOS_MAX_TASKS > RTOS_NUM_CORES, "need a task slot beyond the idle tasks");
+
+#define CORE_MASK_ALL ((1u << RTOS_NUM_CORES) - 1u)
+
+/* Per core: the task whose context is loaded, and the one the scheduler
+ * chose for it. They differ only while a switch is pending in PendSV. */
+extern tcb_t *volatile os_curr_tcb[RTOS_NUM_CORES];
+extern tcb_t *volatile os_next_tcb[RTOS_NUM_CORES];
 extern volatile bool os_started;
 extern volatile uint32_t task_set_generation;
+extern uint32_t os_ready_seq;
 
-void os_tick(void);
-void os_request_switch(tcb_t *next);
-void os_svc_dispatch(uint32_t *frame);
+void   os_tick(void);
+void   os_svc_dispatch(uint32_t *frame);
+void   os_ipi(void);
+tcb_t *os_switch_context(uint32_t *saved_sp);
+tcb_t *os_current(void);
 
 extern tcb_t task_table[RTOS_MAX_TASKS];
 
@@ -30,9 +40,90 @@ static inline tcb_t *task_table_get(int id)
     return (id < 0 || id >= RTOS_MAX_TASKS) ? NULL : &task_table[id];
 }
 
-static inline tcb_t *task_idle(void)
+/* Slots 0..RTOS_NUM_CORES-1 hold the idle tasks, one pinned to each core. */
+static inline tcb_t *task_idle(int core)
 {
-    return &task_table[0];
+    return &task_table[core];
+}
+
+static inline bool task_is_idle(const tcb_t *t)
+{
+    return t->id < RTOS_NUM_CORES;
+}
+
+static inline bool task_allowed_on(const tcb_t *t, int core)
+{
+#if RTOS_NUM_CORES > 1
+    return (t->affinity >> core) & 1u;
+#else
+    (void)t;
+    (void)core;
+    return true;
+#endif
+}
+
+/* Every transition into READY goes through here, kernel lock held. */
+static inline void task_make_ready(tcb_t *t)
+{
+    t->state = TASK_READY;
+    t->ready_seq = os_ready_seq++;
+    sched_add(t);
+}
+
+/* True if a became READY before b. */
+static inline bool ready_before(const tcb_t *a, const tcb_t *b)
+{
+    return (int32_t)(a->ready_seq - b->ready_seq) < 0;
+}
+
+/* READY, allowed on `core`, and free to start there now. With one core a
+ * READY task is never still on_cpu when the scheduler runs: PendSV saves it
+ * before the kernel can be entered again. */
+static inline bool sched_can_take(const tcb_t *t, int core)
+{
+#if RTOS_NUM_CORES > 1
+    return t->state == TASK_READY && !t->on_cpu && task_allowed_on(t, core);
+#else
+    (void)core;
+    return t->state == TASK_READY;
+#endif
+}
+
+/* READY and allowed on `core`, possibly still being switched out elsewhere. */
+static inline bool sched_wants(const tcb_t *t, int core)
+{
+    return t->state == TASK_READY && task_allowed_on(t, core);
+}
+
+/* True if deadline a is strictly earlier than b. Wrap-safe for deadlines less
+ * than 2^31 ticks apart; TASK_NO_DEADLINE always sorts last. */
+static inline bool deadline_before(uint32_t a, uint32_t b)
+{
+    if (a == TASK_NO_DEADLINE) {
+        return false;
+    }
+    if (b == TASK_NO_DEADLINE) {
+        return true;
+    }
+    return (int32_t)(a - b) < 0;
+}
+
+/* Absolute deadline for a job released at `release`, never colliding with
+ * the TASK_NO_DEADLINE marker. */
+static inline uint32_t deadline_at(uint32_t release, uint32_t rel_deadline)
+{
+    uint32_t d = release + rel_deadline;
+    return d == TASK_NO_DEADLINE ? d - 1 : d;
+}
+
+static inline bool task_stack_ok(const tcb_t *t)
+{
+    for (int i = 0; i < RTOS_STACK_GUARD_WORDS; i++) {
+        if (t->stack[i] != RTOS_STACK_CANARY) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void   task_table_init(void);

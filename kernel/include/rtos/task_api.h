@@ -8,7 +8,12 @@ typedef struct {
     int priority;
     uint32_t period;
     uint32_t deadline;
+    /* Cores the task may run on, TASK_CORE(n) bits; 0 = any core. */
+    uint32_t affinity;
 } task_attr_t;
+
+#define TASK_CORE(n)    (1u << (n))
+#define TASK_ANY_CORE   0u
 
 int task_create(task_entry_t entry, void *arg, int priority);
 int task_create_ex(task_entry_t entry, void *arg, const task_attr_t *attr);
