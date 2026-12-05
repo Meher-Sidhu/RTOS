@@ -13,6 +13,7 @@ typedef struct {
 typedef struct {
     os_stat_t pick;
     os_stat_t tick;
+    os_stat_t sleep_insert;
     uint32_t ticks;
     uint32_t switches;
     uint32_t prio_inversions;

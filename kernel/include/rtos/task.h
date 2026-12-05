@@ -38,6 +38,7 @@ typedef struct tcb {
 
     struct tcb *sched_next;
     struct tcb *sched_prev;
+    struct tcb *sleep_next;
 
     uint32_t stack[RTOS_STACK_WORDS] __attribute__((aligned(8)));
 } tcb_t;

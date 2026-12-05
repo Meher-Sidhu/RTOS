@@ -14,6 +14,7 @@ static volatile uint32_t os_tick_count = 0;
 static uint32_t os_start_us = 0;
 
 static os_trace_t trace;
+static tcb_t *sleep_head;
 static uint32_t cycle_bias;
 
 __attribute__((weak)) void os_tick_hook(uint32_t tick)
@@ -90,6 +91,7 @@ void os_init(void)
     os_next_tcb = NULL;
     os_started = false;
     os_tick_count = 0;
+    sleep_head = NULL;
     os_trace_reset();
     sched_init();
     task_table_init();
@@ -141,21 +143,39 @@ void os_request_switch(tcb_t *next)
     port_pend_switch();
 }
 
+static void sleep_insert(tcb_t *t)
+{
+#ifdef RTOS_TRACE
+    uint32_t mark = port_cycle_mark();
+#endif
+    tcb_t **link = &sleep_head;
+
+    while (*link != NULL && (int32_t)((*link)->wake_tick - t->wake_tick) <= 0) {
+        link = &(*link)->sleep_next;
+    }
+    t->sleep_next = *link;
+    *link = t;
+#ifdef RTOS_TRACE
+    stat_add(&trace.sleep_insert, cycles_since(mark));
+#endif
+}
+
 static void block_until(tcb_t *t, uint32_t tick)
 {
     t->state = TASK_BLOCKED;
     t->wake_tick = tick;
     sched_remove(t);
+    sleep_insert(t);
 }
 
 static void wake_due(uint32_t now)
 {
-    for (int i = 0; i < RTOS_MAX_TASKS; i++) {
-        tcb_t *t = task_table_get(i);
-        if (t->state == TASK_BLOCKED && (int32_t)(now - t->wake_tick) >= 0) {
-            t->state = TASK_READY;
-            sched_add(t);
-        }
+    while (sleep_head != NULL && (int32_t)(now - sleep_head->wake_tick) >= 0) {
+        tcb_t *t = sleep_head;
+        sleep_head = t->sleep_next;
+        t->sleep_next = NULL;
+        t->state = TASK_READY;
+        sched_add(t);
     }
 }
 

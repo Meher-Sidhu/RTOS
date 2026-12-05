@@ -62,6 +62,7 @@ int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr,
         t->jobs_skipped = 0;
         t->sched_next = NULL;
         t->sched_prev = NULL;
+        t->sleep_next = NULL;
         t->control = privileged ? CONTROL_PRIVILEGED : CONTROL_UNPRIVILEGED;
         t->stack[0] = RTOS_STACK_CANARY;
         t->sp = port_init_stack(&t->stack[RTOS_STACK_WORDS], entry, arg, task_exit_trampoline);
