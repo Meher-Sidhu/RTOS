@@ -1,72 +1,91 @@
-#include "stdio.h"
 #include "os.h"
 
-int thread_per_core = 5;
+#include <stddef.h>
+#include "os_internal.h"
+#include "port.h"
+#include "sched.h"
 
-struct {
-    int ID;
-    int count;
+tcb_t *volatile os_curr_tcb = NULL;
+tcb_t *volatile os_next_tcb = NULL;
+volatile bool os_started = false;
 
-} Core;
+static volatile uint32_t os_tick_count = 0;
 
-unit32_t curr_task = 0;
-unint32_t next_task = 1;
-unint32_t PSP_array[4];
-unint32_t svc_exc_return; 
-
-void SVC_Handler_C(unsigned int * svc_args)
+void os_init(void)
 {
-    uint8_t svc_number;
-    svc_number = ((char*)svc_args[6]) [-2];
-    switch(svc_number) {
-        case(0):
-            puts ("SVC #0: OS Initialisation\n");
-            OS_start();
-            break;
-        default:
-        puts ("ERROR: Unknown SVC service number");
-        printf("SVC number 0x%x\n", svc_number);
-        while(1);
-    }
+    os_curr_tcb = NULL;
+    os_next_tcb = NULL;
+    os_started = false;
+    os_tick_count = 0;
+    sched_init();
+    task_table_init();
 }
 
-void OS_Start(void) 
+void os_start(void)
 {
-    Task_Init (0, ((unsigned long task0), 
-        (((unsigned int) task0_stack) + (sizeof task0_stack) - 16*4),
-            TASK_LEVEL_UNPRIVLIDEGED);
-    Task_Init (1, ((unsigned long) task1),
-        (((unsigned int)task1_stack) + (stackof task1_stack) - 16*4),
-            TASK_LEVEL_UNPRIVILEDGED);
-    Task_Init (2, ((unsigned long) task2),
-        (((unsigned int)task2_stack) + (stackof task2_stack) - 16*4),
-            TASK_LEVEL_UNPRIVILEDGED); 
-    Task_Init (3, ((unsigned long) task3),
-        (((unsigned int)task3_stack) + (stackof task3_stack) - 16*4),
-            TASK_LEVEL_UNPRIVILEDGED);  
-            
-    NVIC_SetPriority(PendSV_IRQn, 0X3);
-    NVIC_SetPriority(Systick_IRQn, 0x0);
-
-    curr_task = 0;
-    __set_PSP((PSP_array[curr_task] + 8*4));
-        svc_exc_return = 0xFFFFFFFDUL;
-    SysTick_Config(48000);
-    if (PSP_array[curr_task] & 1) {
-        __set_CONTROL(0X3);
-    } else {
-        __set_CONTROL(0X2);
-    }
-    __ISB();
-    return;
-);
-
+    port_init();
+    os_started = true;
+    port_start_first_task();
 }
 
-void Task_Init(uint32_t task_ID, uint32_t PC_value, uint32_t PSP_value, uint32_t Unpriviledged)
+uint32_t os_ticks(void)
 {
-    PSP_array[task_ID] = PSP_value | Unpriviledged;
-    HW32_REG(PSP_value + (14<<2)) = PC_value;
-    HW32_REG(PSP_value + (15<<2)) = 0x01000000;
-    return;
+    return os_tick_count;
+}
+
+void os_request_switch(tcb_t *next)
+{
+    tcb_t *curr = os_curr_tcb;
+
+    if (next == curr) {
+        return;
+    }
+    if (curr != NULL && curr->state == TASK_RUNNING) {
+        curr->state = TASK_READY;
+    }
+    next->state = TASK_RUNNING;
+    os_next_tcb = next;
+    port_pend_switch();
+}
+
+void os_tick(void)
+{
+    os_tick_count++;
+
+    tcb_t *curr = os_curr_tcb;
+    if (curr == NULL) {
+        return;
+    }
+    if (curr->stack[0] != RTOS_STACK_CANARY && curr->state == TASK_RUNNING) {
+        curr->state = TASK_FAULTED;
+        sched_remove(curr);
+    }
+    os_request_switch(sched_pick_next(curr));
+}
+
+void os_svc_dispatch(uint32_t *frame)
+{
+    uint8_t svc_number = ((uint8_t *)frame[6])[-2];
+    tcb_t *curr = os_curr_tcb;
+
+    switch (svc_number) {
+    case SVC_START:
+        os_curr_tcb = NULL;
+        os_request_switch(sched_pick_next(NULL));
+        break;
+    case SVC_YIELD:
+        os_request_switch(sched_pick_next(curr));
+        break;
+    case SVC_EXIT:
+        task_exit_internal(curr);
+        os_request_switch(sched_pick_next(curr));
+        break;
+    case SVC_CREATE:
+        frame[0] = (uint32_t)task_create_internal((task_entry_t)frame[0], (void *)frame[1],
+                                                  (int)frame[2], false);
+        break;
+    default:
+        frame[0] = (uint32_t)-1;
+        break;
+    }
 }

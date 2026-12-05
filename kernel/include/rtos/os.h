@@ -1,18 +1,12 @@
 #ifndef OS_H
 #define OS_H
 
-#include "stdio.h"
+#include <stdint.h>
 
-extern int thread_per_core;
+void os_init(void);
 
-void Task_Init(uint32_t task_ID, uint32_t PC, uint32_t PSP_value, uint32_t Unpriviledged);
-void __svc(0x00) OS_Init(void);
-void SVC_Handler_C(unsigned int * svc_args);
-void OS_Start(void);
+void os_start(void) __attribute__((noreturn));
 
-extern unit32_t curr_task;
-extern unint32_t next_task;
-extern unint32_t PSP_array[4];
-extern unint32_t svc_exc_return; 
+uint32_t os_ticks(void);
 
 #endif

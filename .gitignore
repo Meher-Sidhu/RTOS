@@ -1,2 +1,7 @@
 build
 !.vscode/*
+.claude/
+.gitignore
+build-*/
+tools/emu/node_modules/
+tools/emu/bootrom_b1.bin
