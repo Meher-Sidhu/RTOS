@@ -25,6 +25,36 @@ static inline int port_core_id(void)
     return (int)sio_hw->cpuid;
 }
 
+/* In an exception handler (always privileged). */
+static inline bool port_in_handler(void)
+{
+    uint32_t ipsr;
+    __asm volatile ("mrs %0, ipsr" : "=r"(ipsr));
+    return (ipsr & 0x3fu) != 0;
+}
+
+/* Thread mode with CONTROL.nPRIV set. */
+static inline bool port_unprivileged(void)
+{
+    uint32_t control;
+    __asm volatile ("mrs %0, control" : "=r"(control));
+    return (control & 1u) != 0 && !port_in_handler();
+}
+
+static inline uint32_t port_sp(void)
+{
+    uint32_t sp;
+    __asm volatile ("mov %0, sp" : "=r"(sp));
+    return sp;
+}
+
+/* Fault the calling unprivileged code: a load from the SCB (CPUID), which
+ * only privileged code may read. Harmless when privileged. */
+static inline void port_unprivileged_trap(void)
+{
+    (void)*(volatile uint32_t *)0xe000ed00u;
+}
+
 /* Kernel lock: interrupts off on this core and, with two cores, a hardware
  * spinlock against the other. */
 #if RTOS_NUM_CORES > 1

@@ -60,6 +60,32 @@ os_critical_exit(s);
   task migrates. The value of `os_core()` can change as soon as it returns unless the task
   is pinned.
 
+## Unprivileged tasks
+
+```c
+task_attr_t attr = { .name = "app", .priority = 3, .flags = TASK_UNPRIVILEGED };
+task_create_ex(app_task, NULL, &attr);
+
+task_info_t info;
+task_info(task_self(), &info);              /* copy, instead of task_get() */
+```
+
+- Tasks run privileged unless created with `TASK_UNPRIVILEGED`.
+  `RTOS_TASKS_PRIVILEGED=0` flips the default, and `TASK_PRIVILEGED` then opts back in.
+- A task created by an unprivileged task is unprivileged. Asking for `TASK_PRIVILEGED`
+  from one fails.
+- Unprivileged tasks enter the kernel only through system calls. All of `task_*` and
+  `os_mutex_*`/`os_sem_*` work. They cannot mask interrupts or touch the NVIC, SysTick or
+  SCB, so they must not use SDK stdio, SDK locks or IRQ setup.
+- `os_critical_enter()` faults an unprivileged task, rather than returning without
+  protection. Use a mutex instead.
+- `task_self()` finds the task from its stack pointer, so it needs neither the core
+  number nor masked interrupts.
+- `task_get()` and `os_trace_get()` return pointers into kernel memory and are for
+  privileged code. `task_info()` and `os_trace_copy()` return copies.
+- There is no memory protection yet: the MPU is not programmed, so an unprivileged task
+  can still write any RAM.
+
 ## Mutexes and semaphores (`include/rtos/sync.h`)
 
 ```c

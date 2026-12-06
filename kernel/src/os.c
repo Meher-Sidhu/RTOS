@@ -162,6 +162,10 @@ int os_core(void)
 
 uint32_t os_critical_enter(void)
 {
+    if (port_unprivileged()) {
+        /* CPSID would be ignored: fault rather than run unprotected. */
+        port_unprivileged_trap();
+    }
 #if RTOS_NUM_CORES > 1
     return port_spin_lock(PORT_CRITICAL_SPINLOCK);
 #else
@@ -183,17 +187,30 @@ const os_trace_t *os_trace_get(void)
     return &trace;
 }
 
+int os_trace_copy(os_trace_t *out)
+{
+    if (out == NULL) {
+        return -1;
+    }
+    *out = trace;
+    return 0;
+}
+
 void os_trace_reset(void)
 {
     memset(&trace, 0, sizeof trace);
 }
 
+/* In a handler the core can't change under us. In a task, the stack pointer
+ * says which task is running without reading the core (the task may migrate
+ * between that read and the next) or masking interrupts (an unprivileged
+ * task can't). */
 tcb_t *os_current(void)
 {
-    uint32_t saved = save_and_disable_interrupts();
-    tcb_t *t = os_curr_tcb[port_core_id()];
-    restore_interrupts(saved);
-    return t;
+    if (port_in_handler()) {
+        return os_curr_tcb[port_core_id()];
+    }
+    return task_from_sp(port_sp());
 }
 
 /* Make `next` the task `core` runs, on behalf of the calling core `me`.
@@ -496,7 +513,8 @@ void os_svc_dispatch(uint32_t *frame)
         break;
     case SVC_CREATE:
         frame[0] = (uint32_t)task_create_internal((task_entry_t)frame[0], (void *)frame[1],
-                                                  (const task_attr_t *)frame[2], false);
+                                                  (const task_attr_t *)frame[2],
+                                                  curr != NULL && task_is_unprivileged(curr));
         /* A new task that outranks a running one starts now, not at the
          * next tick: on the core running the weaker task. */
         reschedule(me, false, true);

@@ -7,9 +7,6 @@
 #include "port.h"
 #include "sched.h"
 
-#define CONTROL_PRIVILEGED    0x2u
-#define CONTROL_UNPRIVILEGED  0x3u
-
 tcb_t task_table[RTOS_MAX_TASKS];
 _Static_assert(RTOS_STACK_GUARD_WORDS > 0 && RTOS_STACK_GUARD_WORDS < RTOS_STACK_WORDS / 4,
                "stack guard must be a small part of the stack");
@@ -42,16 +39,35 @@ void task_table_init(void)
     task_set_generation = 0;
     /* Free slots are taken lowest first, so idle task c lands in slot c. */
     for (int c = 0; c < RTOS_NUM_CORES; c++) {
-        task_attr_t idle_attr = { .name = idle_names[c], .priority = 0, .affinity = TASK_CORE(c) };
+        task_attr_t idle_attr = { .name = idle_names[c], .priority = 0, .affinity = TASK_CORE(c),
+                                  .flags = TASK_PRIVILEGED };
         task_create_internal(idle_task, NULL, &idle_attr, false);
     }
 }
 
-int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr, bool privileged)
+tcb_t *task_from_sp(uint32_t sp)
+{
+    /* sp - 1: an empty stack's sp is one past its top. */
+    uintptr_t base = (uintptr_t)task_stacks;
+    uintptr_t off = (uintptr_t)sp - 1u - base;
+    if ((uintptr_t)sp <= base || off >= sizeof task_stacks) {
+        return NULL;
+    }
+    return &task_table[off / sizeof task_stacks[0]];
+}
+
+int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr, bool by_unprivileged)
 {
     if (entry == NULL || attr == NULL || attr->priority < 0 || attr->priority > RTOS_MAX_PRIORITY) {
         return -1;
     }
+    if ((attr->flags & ~(TASK_PRIVILEGED | TASK_UNPRIVILEGED)) != 0 ||
+        (attr->flags & TASK_PRIVILEGED && attr->flags & TASK_UNPRIVILEGED) ||
+        (by_unprivileged && attr->flags & TASK_PRIVILEGED)) {
+        return -1;
+    }
+    bool unprivileged = by_unprivileged || (attr->flags & TASK_UNPRIVILEGED) ||
+                        (!RTOS_TASKS_PRIVILEGED && !(attr->flags & TASK_PRIVILEGED));
     uint32_t affinity = attr->affinity == TASK_ANY_CORE ? CORE_MASK_ALL : attr->affinity;
     if ((affinity & ~CORE_MASK_ALL) != 0) {
         return -1;
@@ -87,7 +103,7 @@ int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr,
         t->donor = NULL;
         t->affinity = affinity;
         t->core = -1;
-        t->control = (privileged || RTOS_TASKS_PRIVILEGED) ? CONTROL_PRIVILEGED : CONTROL_UNPRIVILEGED;
+        t->control = unprivileged ? CONTROL_UNPRIVILEGED : CONTROL_PRIVILEGED;
         t->stack = task_stacks[i];
         for (int g = 0; g < RTOS_STACK_GUARD_WORDS; g++) {
             t->stack[g] = RTOS_STACK_CANARY;
@@ -170,6 +186,30 @@ task_state_t task_state(int id)
 const tcb_t *task_get(int id)
 {
     return task_table_get(id);
+}
+
+int task_info(int id, task_info_t *out)
+{
+    const tcb_t *t = task_table_get(id);
+    if (t == NULL || out == NULL) {
+        return -1;
+    }
+    *out = (task_info_t){
+        .id = t->id,
+        .name = t->name,
+        .state = t->state,
+        .priority = t->priority,
+        .inherited = t->donor != NULL,
+        .privileged = !task_is_unprivileged(t),
+        .core = t->core,
+        .affinity = t->affinity,
+        .period = t->period,
+        .rel_deadline = t->rel_deadline,
+        .next_release = t->next_release,
+        .abs_deadline = t->abs_deadline,
+        .jobs_skipped = t->jobs_skipped,
+    };
+    return 0;
 }
 
 uint32_t task_release_us(void)

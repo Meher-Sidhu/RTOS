@@ -155,9 +155,22 @@ static inline bool task_stack_ok(const tcb_t *t)
     return true;
 }
 
+/* CONTROL value a task runs with: SPSEL (process stack), plus nPRIV. */
+#define CONTROL_PRIVILEGED    0x2u
+#define CONTROL_UNPRIVILEGED  0x3u
+
+static inline bool task_is_unprivileged(const tcb_t *t)
+{
+    return (t->control & 1u) != 0;
+}
+
 void   task_table_init(void);
-int    task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr, bool privileged);
+/* by_unprivileged: the creator is an unprivileged task, so the new task
+ * must be unprivileged too. */
+int    task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr, bool by_unprivileged);
 void   task_exit_internal(tcb_t *t);
+/* Task whose stack holds sp, or NULL (not on a task stack). */
+tcb_t *task_from_sp(uint32_t sp);
 
 /* Sleep list (os.c), kernel lock held. */
 void   os_sleep_insert(tcb_t *t, uint32_t wake_tick);

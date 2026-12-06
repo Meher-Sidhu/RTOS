@@ -36,11 +36,17 @@ int os_core(void);
 
 /* Short critical section shared by both cores: interrupts off on this core
  * and a hardware spinlock against the other one. Not nestable; keep it to a
- * few hundred cycles and never block or call into the kernel inside it. */
+ * few hundred cycles and never block or call into the kernel inside it.
+ * Privileged code only: an unprivileged task cannot mask interrupts, so the
+ * call faults it instead of returning without protection. Unprivileged tasks
+ * use os_mutex_t. */
 uint32_t os_critical_enter(void);
 void os_critical_exit(uint32_t saved);
 
+/* Privileged code only (the counters live in kernel memory). */
 const os_trace_t *os_trace_get(void);
+/* Copy of the counters, safe for unprivileged tasks. 0, or -1 for NULL. */
+int os_trace_copy(os_trace_t *out);
 void os_trace_reset(void);
 
 #endif
