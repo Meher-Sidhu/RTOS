@@ -24,6 +24,7 @@ enum {
     SVC_QUEUE_RECV  = 13,
     SVC_STDOUT_WRITE = 14,
     SVC_STDOUT_READ = 15,
+    SVC_TIME_US     = 16,
 };
 
 _Static_assert(RTOS_MAX_TASKS > RTOS_NUM_CORES, "need a task slot beyond the idle tasks");

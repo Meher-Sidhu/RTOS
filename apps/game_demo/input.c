@@ -3,6 +3,7 @@
 #include "board.h"
 #include "hardware/gpio.h"
 #include "os.h"
+#include "sync.h"
 
 static const uint8_t pins[] = {
     PIN_BTN_A, PIN_BTN_B, PIN_BTN_UP, PIN_BTN_DOWN, PIN_BTN_LEFT, PIN_BTN_RIGHT,
@@ -13,7 +14,8 @@ static const uint8_t pins[] = {
 static uint16_t raw_prev;
 static uint8_t stable_count[NBTN];
 
-/* Shared with the consumer; every access is under a critical section. */
+/* Shared with the consumer; every access is under input_lock. */
+static os_mutex_t input_lock = OS_MUTEX_INIT;
 static uint16_t held;
 static uint16_t pressed;
 static uint16_t released;
@@ -57,20 +59,20 @@ void input_poll(void)
     raw_prev = raw;
 
     if (down | up) {
-        uint32_t irq = os_critical_enter();
+        os_mutex_lock(&input_lock, OS_WAIT_FOREVER);
         held = (uint16_t)((held | down) & ~up);
         pressed |= down;
         released |= up;
-        os_critical_exit(irq);
+        os_mutex_unlock(&input_lock);
     }
 }
 
 input_t input_take(void)
 {
-    uint32_t irq = os_critical_enter();
+    os_mutex_lock(&input_lock, OS_WAIT_FOREVER);
     input_t in = { .held = held, .pressed = pressed, .released = released };
     pressed = 0;
     released = 0;
-    os_critical_exit(irq);
+    os_mutex_unlock(&input_lock);
     return in;
 }

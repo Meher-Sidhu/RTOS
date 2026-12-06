@@ -163,6 +163,16 @@ uint32_t os_tick_to_us(uint32_t tick)
     return os_start_us + tick * (1000000u / RTOS_TICK_HZ);
 }
 
+uint32_t os_time_us(void)
+{
+    if (!port_unprivileged()) {
+        return port_time_us();
+    }
+    register uint32_t r0 __asm("r0");
+    __asm volatile ("svc #16" : "=r"(r0) : : "memory");
+    return r0;
+}
+
 int os_core(void)
 {
     return port_core_id();
@@ -626,6 +636,9 @@ void os_svc_dispatch(uint32_t *frame)
         /* Blocked: choose again. Otherwise a woken waiter or a dropped
          * inherited rank may now call for a preemption. */
         reschedule(me, sync_svc(svc_number, frame, curr), true);
+        break;
+    case SVC_TIME_US:
+        frame[0] = port_time_us();
         break;
     case SVC_STDOUT_WRITE:
     case SVC_STDOUT_READ:

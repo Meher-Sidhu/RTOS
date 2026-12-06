@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "board.h"
+#include "io.h"
 #include "hardware/gpio.h"
 #include "hardware/spi.h"
 #include "pico/stdlib.h"
@@ -220,6 +221,6 @@ void fb_dump(const fb_t *fb)
             int idx = (top && bot) ? 3 : top ? 2 : bot ? 1 : 0;
             line[1 + x / 2] = shade[idx];
         }
-        puts(line);
+        os_printf("%s\n", line);
     }
 }

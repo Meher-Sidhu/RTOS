@@ -88,6 +88,20 @@ target_link_libraries(mpu_test PRIVATE hardware_exception)
 rtos_app(mpu_probe apps/mpu_probe/main.c)
 target_link_libraries(mpu_probe PRIVATE rtos)
 target_compile_definitions(mpu_probe PRIVATE RTOS_MPU=1 RTOS_MAX_TASKS=32)
+
+# What memory protection costs: the same measurements with RTOS_MPU off and on,
+# on one core (run with tools/emu/run.mjs --mpu).
+foreach(mpu 0 1)
+    if(mpu)
+        set(name mpu_bench_on)
+    else()
+        set(name mpu_bench_off)
+    endif()
+    rtos_app(${name} apps/mpu_bench/main.c)
+    target_link_libraries(${name} PRIVATE rtos)
+    target_compile_definitions(${name} PRIVATE RTOS_MPU=${mpu} RTOS_NUM_CORES=1 RTOS_MAX_TASKS=24)
+    rtos_use_scheduler(${name} fp_bitmap)
+endforeach()
 rtos_use_scheduler(mpu_probe fp_bitmap)
 
 set(GAME_DEMO_SRCS
@@ -106,6 +120,8 @@ set(GAME_DEMO_SRCS
 function(game_demo_app name sched)
     rtos_app(${name} ${GAME_DEMO_SRCS})
     target_link_libraries(${name} PRIVATE rtos hardware_gpio hardware_spi hardware_pwm hardware_sync)
+    # Tasks run unprivileged (apps/game_demo/main.c); the MPU confines them.
+    target_compile_definitions(${name} PRIVATE RTOS_MPU=1)
     target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/apps/game_demo
                                                ${CMAKE_CURRENT_LIST_DIR}/apps/game_demo/arcade)
     if(RTOS_EMU)
@@ -182,7 +198,7 @@ add_dependencies(atari atari_rom_images)
 target_link_libraries(atari PRIVATE rtos hardware_gpio hardware_spi hardware_pwm hardware_sync)
 target_include_directories(atari PRIVATE ${ATARI_DIR} ${ATARI_DIR}/core ${CMAKE_CURRENT_LIST_DIR}/apps/game_demo)
 # The emulator's per-instruction code runs from RAM (copied at boot), not XIP flash.
-target_compile_definitions(atari PRIVATE RTOS_STACK_WORDS=512
+target_compile_definitions(atari PRIVATE RTOS_MPU=1 RTOS_STACK_WORDS=512
     "A26_HOT=__attribute__((section(\".time_critical.a26\")))")
 if(RTOS_EMU)
     target_compile_definitions(atari PRIVATE RTOS_EMU)

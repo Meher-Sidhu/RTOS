@@ -10,19 +10,30 @@
  * Priorities follow rate-monotonic order, so the rm/dm/edf builds pick the
  * same order on their own. Each deadline equals its period.
  *
- * Data flow, all without locks held across a context switch:
- *   input  -> game    input_take(): edges latched under a short critical section
- *   game   -> render  game_state_t snapshot copied in/out in os_critical_enter()
- *   game   -> audio   single-producer ring of sound effects (audio.c)
+ * Every task runs unprivileged, so with RTOS_MPU (set in CMakeLists.txt)
+ * none can reach the kernel's memory or a device it was not given:
+ *   audio   PWM registers (grant)
+ *   input   GPIO inputs (SIO)
+ *   game    nothing but memory
+ *   render  SPI0 registers (grant) and GPIO outputs (SIO)
+ *   monitor nothing; prints through the kernel's stdout (os_printf)
+ * Hardware is set up in main(), before the scheduler starts. Time comes from
+ * os_time_us(), a system call here, since the timer is no task's device.
  *
- * Tasks run on either core, so the critical sections use os_critical_enter()
- * (spinlock + interrupts off) rather than just disabling interrupts.
+ * Data flow:
+ *   input  -> game    input_take(): edges latched under input.c's mutex
+ *   game   -> render  game_state_t snapshot copied in/out under state_lock
+ *   game   -> audio   single-producer ring of sound effects (audio.c)
+ * Unprivileged tasks cannot mask interrupts, so the shared data uses kernel
+ * mutexes (priority inheritance included) rather than os_critical_enter().
  */
 
 #include <stdio.h>
 #include <string.h>
 #include "pico/stdlib.h"
+#include "io.h"
 #include "os.h"
+#include "sync.h"
 #include "task_api.h"
 
 #include "audio.h"
@@ -77,12 +88,12 @@ static job_stats_t stats[T_COUNT] = {
 
 static inline void job_begin(job_stats_t *s)
 {
-    s->start = time_us_32();
+    s->start = os_time_us();
 }
 
 static inline void job_end(job_stats_t *s)
 {
-    uint32_t now = time_us_32();
+    uint32_t now = os_time_us();
     uint32_t took = now - s->start;
     if (took > s->max_us) {
         s->max_us = took;
@@ -96,19 +107,20 @@ static inline void job_end(job_stats_t *s)
 /* ---- Shared game state ------------------------------------------------- */
 
 static game_state_t shared_state;
+static os_mutex_t state_lock = OS_MUTEX_INIT;
 
 static void state_publish(const game_state_t *s)
 {
-    uint32_t irq = os_critical_enter();
+    os_mutex_lock(&state_lock, OS_WAIT_FOREVER);
     shared_state = *s;
-    os_critical_exit(irq);
+    os_mutex_unlock(&state_lock);
 }
 
 static void state_snapshot(game_state_t *out)
 {
-    uint32_t irq = os_critical_enter();
+    os_mutex_lock(&state_lock, OS_WAIT_FOREVER);
     *out = shared_state;
-    os_critical_exit(irq);
+    os_mutex_unlock(&state_lock);
 }
 
 /* ---- Tasks ------------------------------------------------------------- */
@@ -166,15 +178,20 @@ static void render_task(void *arg)
     }
 }
 
+static uint32_t jobs_skipped(int id)
+{
+    task_info_t info;
+    return task_info(id, &info) == 0 ? info.jobs_skipped : 0;
+}
+
 static void print_stats(uint32_t elapsed_ms)
 {
-    printf("[%lu ms, sched %s]\n", (unsigned long)elapsed_ms, RTOS_SCHED_NAME);
+    os_printf("[%lu ms, sched %s]\n", (unsigned long)elapsed_ms, RTOS_SCHED_NAME);
     for (int i = 0; i < T_COUNT; i++) {
         const job_stats_t *s = &stats[i];
-        const tcb_t *t = task_get(s->id);
-        printf("  %-6s jobs %6lu  max %5lu us  miss %lu  skip %lu\n", s->name,
-               (unsigned long)s->jobs, (unsigned long)s->max_us, (unsigned long)s->misses,
-               (unsigned long)(t ? t->jobs_skipped : 0));
+        os_printf("  %-6s jobs %6lu  max %5lu us  miss %lu  skip %lu\n", s->name,
+                  (unsigned long)s->jobs, (unsigned long)s->max_us, (unsigned long)s->misses,
+                  (unsigned long)jobs_skipped(s->id));
     }
 }
 
@@ -185,9 +202,9 @@ static const char *check(uint32_t elapsed_ms)
     };
     for (int i = 0; i < T_COUNT; i++) {
         const job_stats_t *s = &stats[i];
-        if (task_state(s->id) == TASK_FAULTED) return "a task faulted (stack overflow?)";
+        if (task_state(s->id) == TASK_FAULTED) return "a task faulted (MPU violation or stack overflow)";
         if (s->misses) return "deadline missed";
-        if (task_get(s->id)->jobs_skipped) return "periodic jobs skipped";
+        if (jobs_skipped(s->id)) return "periodic jobs skipped";
         /* Allow one job of slack at each end of the window. */
         uint32_t expect = elapsed_ms / period[i];
         if (s->jobs + 1 < expect) return "a task ran fewer jobs than its period implies";
@@ -220,9 +237,9 @@ static void monitor_task(void *arg)
         if (game_cfg_run_ms && elapsed + MONITOR_PERIOD_MS / 2 >= game_cfg_run_ms) {
             const char *fail = check(elapsed);
             if (fail) {
-                printf("RTOS_TEST FAIL %s\n", fail);
+                os_printf("RTOS_TEST FAIL %s\n", fail);
             } else {
-                printf("RTOS_TEST PASS\n");
+                os_printf("RTOS_TEST PASS\n");
             }
             for (;;) {
                 task_sleep(UINT32_MAX);
@@ -233,9 +250,12 @@ static void monitor_task(void *arg)
 
 /* ---- Boot -------------------------------------------------------------- */
 
-static int spawn(task_entry_t fn, void *arg, const char *name, int prio, uint32_t period)
+/* grant_base/grant_log2: the one peripheral block the task drives, or 0. */
+static int spawn(task_entry_t fn, void *arg, const char *name, int prio, uint32_t period,
+                 uintptr_t grant_base, uint8_t grant_log2)
 {
-    task_attr_t attr = { .name = name, .priority = prio, .period = period, .deadline = period };
+    task_attr_t attr = { .name = name, .priority = prio, .period = period, .deadline = period,
+                         .flags = TASK_UNPRIVILEGED, .grant_base = grant_base, .grant_size_log2 = grant_log2 };
     int id = task_create_ex(fn, arg, &attr);
     if (id < 0) {
         printf("RTOS_TEST FAIL could not create task %s\n", name);
@@ -256,10 +276,14 @@ int main(void)
     game_init(&shared_state);
 
     os_init();
-    stats[T_AUDIO].id  = spawn(audio_task,  &stats[T_AUDIO],  "audio",  5, AUDIO_PERIOD_MS);
-    stats[T_INPUT].id  = spawn(input_task,  &stats[T_INPUT],  "input",  4, INPUT_PERIOD_MS);
-    stats[T_GAME].id   = spawn(game_task,   &stats[T_GAME],   "game",   3, GAME_PERIOD_MS);
-    stats[T_RENDER].id = spawn(render_task, &stats[T_RENDER], "render", 2, RENDER_PERIOD_MS);
-    spawn(monitor_task, NULL, "monitor", 1, MONITOR_PERIOD_MS);
+    /* PWM and SPI0 are each one 16 KB block (atomic aliases included). */
+    stats[T_AUDIO].id  = spawn(audio_task,  &stats[T_AUDIO],  "audio",  5, AUDIO_PERIOD_MS, PWM_BASE, 14);
+    stats[T_INPUT].id  = spawn(input_task,  &stats[T_INPUT],  "input",  4, INPUT_PERIOD_MS, 0, 0);
+    stats[T_GAME].id   = spawn(game_task,   &stats[T_GAME],   "game",   3, GAME_PERIOD_MS, 0, 0);
+    stats[T_RENDER].id = spawn(render_task, &stats[T_RENDER], "render", 2, RENDER_PERIOD_MS, SPI0_BASE, 14);
+    spawn(monitor_task, NULL, "monitor", 1, MONITOR_PERIOD_MS, 0, 0);
+    if (os_stdout_server_start(1) < 0) {
+        printf("RTOS_TEST FAIL could not start the stdout server\n");
+    }
     os_start();
 }

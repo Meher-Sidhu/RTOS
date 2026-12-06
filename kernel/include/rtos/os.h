@@ -28,6 +28,10 @@ void os_start(void) __attribute__((noreturn));
 
 uint32_t os_ticks(void);
 uint32_t os_tick_to_us(uint32_t tick);
+/* Microseconds from the hardware timer (wraps every ~71 minutes). Read
+ * directly by privileged code; a system call from unprivileged tasks, which
+ * cannot reach the timer. */
+uint32_t os_time_us(void);
 
 void os_tick_hook(uint32_t tick);
 
