@@ -24,6 +24,7 @@ add_library(rtos INTERFACE)
 target_sources(rtos INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/kernel/src/os.c
     ${CMAKE_CURRENT_LIST_DIR}/kernel/src/task_api.c
+    ${CMAKE_CURRENT_LIST_DIR}/kernel/src/sync.c
     ${CMAKE_CURRENT_LIST_DIR}/port/rp2040/port.c
     ${CMAKE_CURRENT_LIST_DIR}/port/rp2040/pendsv.S
     ${CMAKE_CURRENT_LIST_DIR}/port/rp2040/svc.S

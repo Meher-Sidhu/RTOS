@@ -14,6 +14,19 @@ static int clamp(int v, int lo, int hi)
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
+/* Ready level: the assigned priority, raised to a donor's under priority
+ * inheritance. */
+static int level(const tcb_t *t)
+{
+    int p = t->eff_priority;
+    for (const tcb_t *d = t->donor; d != NULL; d = d->donor) {
+        if (d->eff_priority > p) {
+            p = d->eff_priority;
+        }
+    }
+    return p;
+}
+
 static bool queued(const tcb_t *t)
 {
     return t->sched_prev != NULL;
@@ -21,9 +34,10 @@ static bool queued(const tcb_t *t)
 
 static void link(tcb_t *t)
 {
-    int p = t->eff_priority;
+    int p = level(t);
     tcb_t *h = heads[p];
 
+    t->sched_key = p;
     if (h == NULL) {
         t->sched_next = t;
         t->sched_prev = t;
@@ -39,7 +53,7 @@ static void link(tcb_t *t)
 
 static void unlink(tcb_t *t)
 {
-    int p = t->eff_priority;
+    int p = t->sched_key;
 
     if (t->sched_next == t) {
         heads[p] = NULL;
@@ -156,7 +170,7 @@ bool sched_preempt_needed(const tcb_t *curr, int core)
     uint32_t bits = ready_bits;
 
     if (keeps(curr)) {
-        bits &= ~((2u << curr->eff_priority) - 1u);
+        bits &= ~((2u << level(curr)) - 1u);
     }
     while (bits != 0) {
         int top = 31 - __builtin_clz(bits);
@@ -208,7 +222,7 @@ static __attribute__((noinline)) tcb_t *pick_slow(tcb_t *curr, int core, int flo
  * level, which on one core is always takeable. */
 tcb_t *sched_pick_next(tcb_t *curr, int core)
 {
-    int floor = keeps(curr) ? curr->eff_priority : -1;
+    int floor = keeps(curr) ? level(curr) : -1;
     uint32_t bits = ready_bits;
 
     if (bits == 0) {
@@ -227,5 +241,5 @@ tcb_t *sched_pick_next(tcb_t *curr, int core)
 
 bool sched_better(const tcb_t *a, const tcb_t *b)
 {
-    return a->eff_priority > b->eff_priority;
+    return level(a) > level(b);
 }

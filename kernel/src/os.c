@@ -100,20 +100,20 @@ static void check_inversions(int core, tcb_t *next)
         if (task_is_idle(t) || (t != next && !sched_wants(t, core))) {
             continue;
         }
-        if (t->priority > max_prio) {
-            max_prio = t->priority;
+        if (task_prio(t) > max_prio) {
+            max_prio = task_prio(t);
         }
-        if (deadline_before(t->abs_deadline, min_deadline)) {
-            min_deadline = t->abs_deadline;
+        if (deadline_before(task_deadline(t), min_deadline)) {
+            min_deadline = task_deadline(t);
         }
     }
     if (task_is_idle(next) || max_prio < 0) {
         return;
     }
-    if (next->priority < max_prio) {
+    if (task_prio(next) < max_prio) {
         trace.prio_inversions++;
     }
-    if (deadline_before(min_deadline, next->abs_deadline)) {
+    if (deadline_before(min_deadline, task_deadline(next))) {
         trace.deadline_inversions++;
     }
 }
@@ -327,16 +327,19 @@ static bool check_stack(tcb_t *t)
     }
     t->state = TASK_FAULTED;
     sched_remove(t);
+    sync_task_gone(t);
     task_set_generation++;
     return true;
 }
 
-static void sleep_insert(tcb_t *t)
+void os_sleep_insert(tcb_t *t, uint32_t wake_tick)
 {
 #ifdef RTOS_TRACE
     uint32_t mark = port_cycle_mark();
 #endif
     tcb_t **link = &sleep_head;
+
+    t->wake_tick = wake_tick;
 
     while (*link != NULL && (int32_t)((*link)->wake_tick - t->wake_tick) <= 0) {
         link = &(*link)->sleep_next;
@@ -348,12 +351,23 @@ static void sleep_insert(tcb_t *t)
 #endif
 }
 
+/* Take t off the sleep list if it is on it. */
+void os_sleep_remove(tcb_t *t)
+{
+    for (tcb_t **link = &sleep_head; *link != NULL; link = &(*link)->sleep_next) {
+        if (*link == t) {
+            *link = t->sleep_next;
+            t->sleep_next = NULL;
+            return;
+        }
+    }
+}
+
 static void block_until(tcb_t *t, uint32_t tick)
 {
     t->state = TASK_BLOCKED;
-    t->wake_tick = tick;
     sched_remove(t);
-    sleep_insert(t);
+    os_sleep_insert(t, tick);
 }
 
 static void wake_due(uint32_t now)
@@ -362,7 +376,11 @@ static void wake_due(uint32_t now)
         tcb_t *t = sleep_head;
         sleep_head = t->sleep_next;
         t->sleep_next = NULL;
-        task_make_ready(t);
+        if (t->wait_q != NULL) {
+            sync_timeout(t);
+        } else {
+            task_make_ready(t);
+        }
     }
 }
 
@@ -495,6 +513,14 @@ void os_svc_dispatch(uint32_t *frame)
     case SVC_WAIT_PERIOD:
         next_period(curr);
         reschedule(me, true, true);
+        break;
+    case SVC_MUTEX_LOCK:
+    case SVC_MUTEX_UNLOCK:
+    case SVC_SEM_TAKE:
+    case SVC_SEM_GIVE:
+        /* Blocked: choose again. Otherwise a woken waiter or a dropped
+         * inherited rank may now call for a preemption. */
+        reschedule(me, sync_svc(svc_number, frame, curr), true);
         break;
     default:
         frame[0] = (uint32_t)-1;

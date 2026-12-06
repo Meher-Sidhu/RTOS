@@ -13,6 +13,10 @@ enum {
     SVC_CREATE      = 3,
     SVC_SLEEP       = 4,
     SVC_WAIT_PERIOD = 5,
+    SVC_MUTEX_LOCK  = 6,
+    SVC_MUTEX_UNLOCK = 7,
+    SVC_SEM_TAKE    = 8,
+    SVC_SEM_GIVE    = 9,
 };
 
 _Static_assert(RTOS_MAX_TASKS > RTOS_NUM_CORES, "need a task slot beyond the idle tasks");
@@ -116,6 +120,31 @@ static inline uint32_t deadline_at(uint32_t release, uint32_t rel_deadline)
     return d == TASK_NO_DEADLINE ? d - 1 : d;
 }
 
+/* Rank a task runs with: its own, or its donor's if better (priority
+ * inheritance). The donor chain is acyclic: a mutex wait that would close a
+ * cycle is refused. */
+static inline int task_prio(const tcb_t *t)
+{
+    int p = t->priority;
+    for (const tcb_t *d = t->donor; d != NULL; d = d->donor) {
+        if (d->priority > p) {
+            p = d->priority;
+        }
+    }
+    return p;
+}
+
+static inline uint32_t task_deadline(const tcb_t *t)
+{
+    uint32_t dl = t->abs_deadline;
+    for (const tcb_t *d = t->donor; d != NULL; d = d->donor) {
+        if (deadline_before(d->abs_deadline, dl)) {
+            dl = d->abs_deadline;
+        }
+    }
+    return dl;
+}
+
 static inline bool task_stack_ok(const tcb_t *t)
 {
     for (int i = 0; i < RTOS_STACK_GUARD_WORDS; i++) {
@@ -129,5 +158,17 @@ static inline bool task_stack_ok(const tcb_t *t)
 void   task_table_init(void);
 int    task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr, bool privileged);
 void   task_exit_internal(tcb_t *t);
+
+/* Sleep list (os.c), kernel lock held. */
+void   os_sleep_insert(tcb_t *t, uint32_t wake_tick);
+void   os_sleep_remove(tcb_t *t);
+
+/* Mutexes and semaphores (sync.c), kernel lock held. */
+/* Runs a sync SVC for curr; true if curr blocked. */
+bool   sync_svc(int svc, uint32_t *frame, tcb_t *curr);
+/* t's wait timed out: it has already left the sleep list. */
+void   sync_timeout(tcb_t *t);
+/* t exited or faulted: pass on the mutexes it owns. */
+void   sync_task_gone(tcb_t *t);
 
 #endif

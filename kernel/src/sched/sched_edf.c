@@ -4,7 +4,7 @@ SCAN_NO_STATE
 
 static inline bool earlier_deadline(const tcb_t *a, const tcb_t *b)
 {
-    return deadline_before(a->abs_deadline, b->abs_deadline);
+    return deadline_before(task_deadline(a), task_deadline(b));
 }
 
 tcb_t *sched_pick_next(tcb_t *curr, int core)

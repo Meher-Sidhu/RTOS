@@ -78,6 +78,13 @@ int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr,
         t->sched_next = NULL;
         t->sched_prev = NULL;
         t->sleep_next = NULL;
+        t->sched_key = 0;
+        t->wait_q = NULL;
+        t->wait_next = NULL;
+        t->wait_frame = NULL;
+        t->wait_mutex = NULL;
+        t->held = NULL;
+        t->donor = NULL;
         t->affinity = affinity;
         t->core = -1;
         t->control = (privileged || RTOS_TASKS_PRIVILEGED) ? CONTROL_PRIVILEGED : CONTROL_UNPRIVILEGED;
@@ -100,6 +107,7 @@ void task_exit_internal(tcb_t *t)
     }
     t->state = TASK_UNUSED;
     sched_remove(t);
+    sync_task_gone(t);
     task_set_generation++;
 }
 

@@ -4,10 +4,12 @@ SCAN_NO_STATE
 
 static inline bool priority_then_deadline(const tcb_t *a, const tcb_t *b)
 {
-    if (a->priority != b->priority) {
-        return a->priority > b->priority;
+    int pa = task_prio(a);
+    int pb = task_prio(b);
+    if (pa != pb) {
+        return pa > pb;
     }
-    return deadline_before(a->abs_deadline, b->abs_deadline);
+    return deadline_before(task_deadline(a), task_deadline(b));
 }
 
 tcb_t *sched_pick_next(tcb_t *curr, int core)

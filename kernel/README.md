@@ -60,6 +60,34 @@ os_critical_exit(s);
   task migrates. The value of `os_core()` can change as soon as it returns unless the task
   is pinned.
 
+## Mutexes and semaphores (`include/rtos/sync.h`)
+
+```c
+static os_mutex_t lock = OS_MUTEX_INIT;
+static os_sem_t   items = OS_SEM_INIT(0, 16);      /* count 0, max 16 */
+
+if (os_mutex_lock(&lock, 10) == OS_OK) {           /* wait up to 10 ticks */
+    ...
+    os_mutex_unlock(&lock);
+}
+os_sem_give(&items);
+os_sem_take(&items, OS_WAIT_FOREVER);
+```
+
+- Timeouts are in ticks: `OS_NO_WAIT` tries once, `OS_WAIT_FOREVER` never times out.
+  The calls return `OS_OK`, `OS_ETIMEOUT`, `OS_EDEADLK`, `OS_EPERM`, `OS_EOVERFLOW`
+  or `OS_EINVAL`.
+- **Priority inheritance.** While tasks wait on a mutex, its owner runs with the best of
+  their ranks: their priority, or their deadline under EDF. This passes along a chain of
+  owners that are themselves blocked. Schedulers rank tasks with `task_prio()` and
+  `task_deadline()`, which follow `tcb->donor`, so every policy gets it.
+- On unlock, the mutex goes straight to the best waiter, with ties going to the task that
+  arrived first. Mutexes are not recursive. Locking one you already own, or waiting in a
+  way that would create a cycle of owners, returns `OS_EDEADLK`. If the owner exits or
+  faults, the mutex passes to the next waiter.
+- These calls work only from tasks after `os_start()`. From an interrupt they return
+  `OS_EPERM`.
+
 ## Scheduler interface (`include/rtos/sched.h`)
 
 Policies implement `sched_add`, `sched_remove`, `sched_pick_next(curr, core)`,

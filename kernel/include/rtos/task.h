@@ -51,6 +51,20 @@ typedef struct tcb {
     struct tcb *sched_next;
     struct tcb *sched_prev;
     struct tcb *sleep_next;
+    /* Policy-private: fp_bitmap's ready level this task is linked at. */
+    int sched_key;
+
+    /* Blocked on a mutex or semaphore: its wait queue, the next waiter, and
+     * the SVC frame that receives the result. wait_mutex is set for a mutex. */
+    struct os_waitq *wait_q;
+    struct tcb *wait_next;
+    uint32_t *wait_frame;
+    struct os_mutex *wait_mutex;
+    /* Mutexes this task owns, and the best task waiting on any of them.
+     * The task runs with its donor's rank if that is better than its own
+     * (priority inheritance, followed transitively). */
+    struct os_mutex *held;
+    struct tcb *donor;
 
     /* Lowest word of this task's stack. Stacks live in a separate array so an
      * overflow hits the guard words, not the kernel's links in this TCB. */
