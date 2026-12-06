@@ -72,6 +72,11 @@ endfunction()
 
 rtos_app(hello apps/hello/main.c)
 
+# Privilege rules and MPU checks for the emulator model (tools/emu/run.mjs --mpu).
+# Bare metal: no RTOS.
+rtos_app(mpu_test apps/mpu_test/main.c)
+target_link_libraries(mpu_test PRIVATE hardware_exception)
+
 set(GAME_DEMO_SRCS
     apps/game_demo/main.c
     apps/game_demo/audio.c

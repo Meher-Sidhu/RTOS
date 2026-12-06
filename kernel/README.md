@@ -110,3 +110,18 @@ The cores advance one instruction each per step.
 - `kernel_tests_1core_<sched>`: the same kernel built with `RTOS_NUM_CORES=1`.
 - `context_switch_demo_<sched>`: register integrity while tasks migrate, and equal CPU
   time for equal-priority workers.
+
+`run.mjs --mpu` adds `tools/emu/mpu.mjs`. Stock rp2040js treats Thread mode as always
+privileged and has no MPU. With `--mpu`, each core gets:
+- unprivileged `CPSID`/`CPSIE` and `MSR` to `PRIMASK`, `CONTROL`, `MSP` or `PSP`
+  ignored, as on hardware;
+- a HardFault for any unprivileged access to the PPB (`0xE0000000`–`0xE00FFFFF`);
+- the M0+ MPU: 8 regions, subregions, AP and XN, `PRIVDEFENA` and `HFNMIENA`;
+- a HardFault when an `SVC` runs at or above the SVCall priority (for example with
+  `PRIMASK` set), where stock rp2040js would leave it pending forever.
+
+A faulting instruction is undone and HardFault is taken with its address stacked. A
+fault while stacking, or inside the HardFault handler, stops the run as a lockup.
+`EMU_MPU_TRACE=1` logs each fault. `mpu_test` is a bare-metal image that checks every
+rule (`node run.mjs ../../build-emu/mpu_test.bin --mpu`). Without `--mpu` it fails
+on purpose.
