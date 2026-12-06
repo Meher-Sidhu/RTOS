@@ -146,6 +146,7 @@ int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr,
         t->wait_mutex = NULL;
         t->held = NULL;
         t->donor = NULL;
+        t->fault_pc = 0;
         t->affinity = affinity;
         t->core = -1;
         t->control = unprivileged ? CONTROL_UNPRIVILEGED : CONTROL_PRIVILEGED;
@@ -270,6 +271,7 @@ int task_info_fill(int id, task_info_t *out)
         .next_release = t->next_release,
         .abs_deadline = t->abs_deadline,
         .jobs_skipped = t->jobs_skipped,
+        .fault_pc = t->fault_pc,
     };
     if (t->name != NULL) {
         memcpy(out->name, t->name_buf, TASK_NAME_LEN);

@@ -354,18 +354,64 @@ tcb_t *os_switch_context(uint32_t *saved_sp)
     return next;
 }
 
-/* Fault the running task if it ran past its stack guard. Its context is
- * never restored and its slot is not reused. Returns true if it faulted. */
-static bool check_stack(tcb_t *t)
+/* Stop t for good: its context is never restored and its slot is not
+ * reused, so task_info() keeps reporting the fault. Mutexes it owned pass to
+ * their next waiters. Kernel lock held; the caller reschedules. */
+static void fault_task(tcb_t *t, uint32_t pc)
+{
+    t->state = TASK_FAULTED;
+    t->fault_pc = pc;
+    sched_remove(t);
+    sync_task_gone(t);
+    task_set_generation++;
+    trace.task_faults++;
+}
+
+/* Fault the running task if its stack canaries were overwritten. pc: where
+ * it was found, 0 if unknown. Returns true if it faulted. */
+static bool check_stack(tcb_t *t, uint32_t pc)
 {
     if (t == NULL || task_is_idle(t) || t->state != TASK_RUNNING || task_stack_ok(t)) {
         return false;
     }
-    t->state = TASK_FAULTED;
-    sched_remove(t);
-    sync_task_gone(t);
-    task_set_generation++;
+    fault_task(t, pc);
     return true;
+}
+
+#define EXC_RETURN_THREAD_PSP 0xfffffffdu
+
+__attribute__((weak)) void os_fatal_hook(const uint32_t *frame, uint32_t exc_return)
+{
+    (void)frame;
+    (void)exc_return;
+}
+
+/* A fault the kernel cannot pin on one task: stop this core. */
+static void __attribute__((noreturn)) os_fatal_fault(uint32_t *frame, uint32_t exc_return)
+{
+    __asm volatile ("cpsid i" ::: "memory");
+    os_fatal_hook(frame, exc_return);
+    os_fatal_halt(frame);
+}
+
+/* HardFault (port/rp2040/hardfault.S). A fault in an unprivileged task's own
+ * code is contained: the task is stopped and the core switches away from it
+ * (PendSV runs as soon as this handler returns). Such a task holds no
+ * hardware lock and cannot mask interrupts, so nothing is left half done. Any
+ * other fault (in a handler, the kernel, a privileged task, or an idle task)
+ * may have left kernel state, PRIMASK or a spinlock behind, so it is fatal. */
+void os_fault(uint32_t *frame, uint32_t exc_return)
+{
+    int me = port_core_id();
+    tcb_t *t = os_curr_tcb[me];
+    if (exc_return != EXC_RETURN_THREAD_PSP || t == NULL || task_is_idle(t) || !task_is_unprivileged(t) ||
+        t->state != TASK_RUNNING) {
+        os_fatal_fault(frame, exc_return);
+    }
+    uint32_t saved = port_lock();
+    fault_task(t, frame[6]);
+    reschedule(me, true, false);
+    port_unlock(saved);
 }
 
 void os_sleep_insert(tcb_t *t, uint32_t wake_tick)
@@ -459,7 +505,7 @@ void os_tick(void)
         port_unlock(saved);
         return;
     }
-    check_stack(os_curr_tcb[me]);
+    check_stack(os_curr_tcb[me], 0);
     tcb_t *curr = os_next_tcb[me];
     /* Switched in mid-tick: let it keep the CPU for one full tick. */
     bool keep = slice_fresh[me] && curr->state == TASK_RUNNING && !sched_preempt_needed(curr, me);
@@ -506,7 +552,7 @@ void os_svc_dispatch(uint32_t *frame)
     uint32_t saved = port_lock();
     tcb_t *curr = os_curr_tcb[me];
 
-    if (svc_number != SVC_START && check_stack(curr)) {
+    if (svc_number != SVC_START && check_stack(curr, frame[6])) {
         reschedule(me, true, true);
         port_unlock(saved);
         return;

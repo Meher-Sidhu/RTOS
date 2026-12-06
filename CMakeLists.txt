@@ -29,6 +29,7 @@ target_sources(rtos INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/port/rp2040/mpu.c
     ${CMAKE_CURRENT_LIST_DIR}/port/rp2040/pendsv.S
     ${CMAKE_CURRENT_LIST_DIR}/port/rp2040/svc.S
+    ${CMAKE_CURRENT_LIST_DIR}/port/rp2040/hardfault.S
 )
 target_include_directories(rtos INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/kernel/include/rtos
@@ -81,10 +82,11 @@ rtos_app(hello apps/hello/main.c)
 rtos_app(mpu_test apps/mpu_test/main.c)
 target_link_libraries(mpu_test PRIVATE hardware_exception)
 
-# The kernel's MPU layout probed one access at a time (tools/emu/mpu_probes.mjs).
+# The kernel's MPU layout probed one access per task, faults contained
+# (run with tools/emu/run.mjs --mpu). Faulted tasks keep their slots.
 rtos_app(mpu_probe apps/mpu_probe/main.c)
-target_link_libraries(mpu_probe PRIVATE rtos hardware_exception hardware_uart)
-target_compile_definitions(mpu_probe PRIVATE RTOS_MPU=1)
+target_link_libraries(mpu_probe PRIVATE rtos)
+target_compile_definitions(mpu_probe PRIVATE RTOS_MPU=1 RTOS_MAX_TASKS=32)
 rtos_use_scheduler(mpu_probe fp_bitmap)
 
 set(GAME_DEMO_SRCS

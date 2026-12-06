@@ -61,6 +61,9 @@ void   os_svc_dispatch(uint32_t *frame);
 void   os_ipi(void);
 tcb_t *os_switch_context(uint32_t *saved_sp);
 tcb_t *os_current(void);
+void   os_fault(uint32_t *frame, uint32_t exc_return);
+/* port/rp2040/hardfault.S: spins forever with r0 = frame. */
+void   os_fatal_halt(uint32_t *frame) __attribute__((noreturn));
 
 extern tcb_t task_table[RTOS_MAX_TASKS];
 

@@ -54,6 +54,7 @@ typedef struct {
     uint32_t next_release;
     uint32_t abs_deadline;
     uint32_t jobs_skipped;
+    uint32_t fault_pc;     /* TASK_FAULTED: see tcb_t.fault_pc */
 } task_info_t;
 
 int task_self(void);

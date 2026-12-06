@@ -13,14 +13,19 @@
  *  2  SRAM incl. scratch, 512 KB read/write  read/write (exec unless RTOS_MPU_SRAM_XN)
  *  3  kernel block               read/write  none; subregions past its end off
  *  4  kernel public page, 256 B  read/write  read only
- *  5  running task's stack       read/write  read/write; lowest 1/8 off (guard)
+ *  5  running task's stack       read/write  read/write
  *  6  SIO, 512 B                 read/write  read/write; spinlocks off
  *  7  running task's grant       read/write  read/write (if it has one)
  *
- * Regions 5 and 7 change on every context switch (port_mpu_switch). A
- * disabled subregion in 5 falls through to region 3, so the guard is
- * privileged-only: an unprivileged task faults on the first push into it.
- * Privileged tasks keep the canary words, which sit inside the guard. */
+ * Regions 5 and 7 change on every context switch (port_mpu_switch).
+ *
+ * There is no MPU guard at the bottom of a stack. On the M0+, a fault while
+ * stacking the HardFault frame locks the core up, and a push into a guard
+ * would put that frame in the guard too. Instead the canary words at the
+ * bottom of the stack catch a slow overflow at the next tick or system call,
+ * which the kernel contains to the task. A push past the bottom still
+ * faults (the next stack down is in region 3), but locks up: the core stops
+ * rather than corrupting another task. */
 
 #define XIP_BASE_ADDR   0x10000000u
 #define ROM_BASE_ADDR   0x00000000u
@@ -81,9 +86,9 @@ static bool user_access(const tcb_t *t, const void *p, uint32_t len, bool write)
     uint64_t a = (uintptr_t)p;
     uint64_t end = a + len;
 #define WITHIN(lo, hi) (a >= (uint64_t)(lo) && end <= (uint64_t)(hi))
-    /* Its own stack above the guard. */
+    /* Its own stack above the canary words. */
     uint64_t stack = (uintptr_t)t->stack;
-    if (WITHIN(stack + RTOS_STACK_BYTES / 8u, stack + RTOS_STACK_BYTES)) {
+    if (WITHIN(stack + RTOS_STACK_GUARD_WORDS * 4u, stack + RTOS_STACK_BYTES)) {
         return true;
     }
     /* Its grant. */
@@ -121,7 +126,7 @@ bool port_user_readable(const tcb_t *t, const void *p, uint32_t len)
 void port_mpu_task_init(tcb_t *t, uintptr_t grant_base, uint8_t grant_size_log2)
 {
     t->mpu_stack_rbar = (uint32_t)(uintptr_t)t->stack | M0PLUS_MPU_RBAR_VALID_BITS | PORT_MPU_REGION_STACK;
-    t->mpu_stack_rasr = PORT_MPU_RASR(log2_u32(RTOS_STACK_BYTES), PORT_MPU_AP_FULL, true, 0x01u);
+    t->mpu_stack_rasr = PORT_MPU_RASR(log2_u32(RTOS_STACK_BYTES), PORT_MPU_AP_FULL, true, 0);
     t->mpu_grant_rbar = (uint32_t)grant_base | M0PLUS_MPU_RBAR_VALID_BITS | PORT_MPU_REGION_GRANT;
     t->mpu_grant_rasr = grant_size_log2 ? PORT_MPU_RASR(grant_size_log2, PORT_MPU_AP_FULL, true, 0) : 0;
 }

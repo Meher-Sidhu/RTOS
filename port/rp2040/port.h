@@ -66,7 +66,7 @@ void port_mpu_init(void);
 void port_mpu_task_init(tcb_t *t, uintptr_t grant_base, uint8_t grant_size_log2);
 
 /* True if unprivileged task t could write [p, p+len) itself: its stack above
- * the guard, its grant, or SRAM outside the kernel block. Always true for a
+ * the canary words, its grant, or SRAM outside the kernel block. Always true for a
  * privileged task. Used before the kernel writes on a task's behalf. */
 bool port_user_writable(const tcb_t *t, const void *p, uint32_t len);
 /* The same for reading: also flash, the boot ROM and the public page. */

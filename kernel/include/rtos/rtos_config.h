@@ -41,9 +41,9 @@
 #endif
 
 /* Program the MPU on both cores so unprivileged tasks can reach only flash,
- * the boot ROM, SRAM outside the kernel block, their own stack (less a
- * guard at its bottom), the kernel's public page (read-only), part of SIO,
- * and an optional peripheral grant. Privileged code is unaffected. */
+ * the boot ROM, SRAM outside the kernel block, their own stack, the
+ * kernel's public page (read-only), part of SIO, and an optional peripheral
+ * grant. Privileged code is unaffected. */
 #ifndef RTOS_MPU
 #define RTOS_MPU 0
 #endif

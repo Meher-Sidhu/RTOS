@@ -94,27 +94,47 @@ task_info(task_self(), &info);              /* copy, instead of task_get() */
 is unaffected. An unprivileged task can reach:
 
 - flash and the boot ROM (read and execute);
-- SRAM outside the kernel block, and its own stack above a guard;
+- SRAM outside the kernel block, and its own stack;
 - the kernel's public page, read-only;
 - SIO, except the spinlocks;
 - one optional grant (`task_attr_t.grant_base` and `grant_size_log2`), typically one
   peripheral block.
 
-The guard is the lowest 1/8 of the task's stack: 128 bytes with the default 1 KB stacks.
 PendSV swaps the stack and grant regions on every switch.
 
 - **Grants** must be aligned to their size and must stay clear of the kernel block. Only
   privileged code can give one.
 - **`RTOS_MPU_SRAM_XN=1`** also stops unprivileged tasks executing from SRAM. It is off by
   default, because SDK functions placed in RAM would fault.
-- **Faults are not contained yet.** A task that breaks a rule takes a HardFault, which
-  stops the system.
-
-`mpu_probe` checks the layout, one access per emulator run:
+`mpu_probe` checks the layout. It runs each access in its own task, in one emulator run:
 
 ```sh
-node tools/emu/mpu_probes.mjs build-emu/mpu_probe.bin
+node tools/emu/run.mjs build-emu/mpu_probe.bin --mpu
 ```
+
+## Faults
+
+[port/rp2040/hardfault.S](../port/rp2040/hardfault.S) sends every HardFault to
+`os_fault()`.
+
+- **A fault in an unprivileged task is contained.** The task becomes `TASK_FAULTED`, and
+  `task_info()` reports `fault_pc`. Mutexes it owned pass to their next waiters, the core
+  switches to another task, and `os_trace_t.task_faults` counts it. Such a task cannot
+  mask interrupts or hold a spinlock, so it leaves nothing half done.
+- **Any other fault is fatal.** That covers faults in a handler, the kernel, a privileged
+  task or an idle task, because these may leave kernel state, `PRIMASK` or a spinlock
+  behind. The core calls the weak `os_fatal_hook(frame, exc_return)` with interrupts off,
+  then stops at `os_fatal_halt`. `run.mjs` reports this as `FATAL FAULT`, with the
+  faulting PC.
+- **Stack overflow.** There is no MPU guard below a stack: on the M0+, a fault while
+  pushing the HardFault frame locks the core up, and a guard would put that frame in the
+  guard too.
+  - A slow overflow overwrites the canary words. The kernel finds them at the next tick or
+    system call, and contains the fault like any other.
+  - A push past the bottom of the stack still faults, because the next stack down belongs
+    to the kernel. The core then locks up: it stops rather than corrupting another task.
+    Use the watchdog if that must recover.
+- **Faulted tasks keep their slots,** so their state stays readable.
 
 ## Kernel memory block
 

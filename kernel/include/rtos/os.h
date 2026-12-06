@@ -20,6 +20,7 @@ typedef struct {
     uint32_t ipis;
     uint32_t prio_inversions;
     uint32_t deadline_inversions;
+    uint32_t task_faults;      /* tasks stopped by a contained fault or overwritten canaries */
 } os_trace_t;
 
 void os_init(void);
@@ -29,6 +30,13 @@ uint32_t os_ticks(void);
 uint32_t os_tick_to_us(uint32_t tick);
 
 void os_tick_hook(uint32_t tick);
+
+/* Called on a fault the kernel cannot contain to one unprivileged task (in a
+ * handler, the kernel, a privileged or idle task), with interrupts off,
+ * before the core halts. frame: the stacked r0-r3, r12, lr, pc, xpsr. Weak:
+ * an application may log it over a raw UART or reset through the watchdog.
+ * Must not block, take locks or call the kernel. */
+void os_fatal_hook(const uint32_t *frame, uint32_t exc_return);
 
 /* Core the caller is running on. A task can migrate right after this returns
  * unless it is pinned with an affinity of one core. */

@@ -74,6 +74,10 @@ typedef struct tcb {
     struct sync_mutex *held;
     struct tcb *donor;
 
+    /* TASK_FAULTED: the faulting instruction, or where overwritten stack
+     * canaries were found (0 if at a tick). */
+    uint32_t fault_pc;
+
     /* Lowest word of this task's stack. Stacks live in a separate array so an
      * overflow hits the guard words, not the kernel's links in this TCB. */
     uint32_t *stack;
