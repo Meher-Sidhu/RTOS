@@ -73,4 +73,9 @@
 #define RTOS_QUEUE_MAX_MSG 64
 #endif
 
+/* Kernel stdout buffer (io.h), drained by the stdout server. */
+#ifndef RTOS_STDOUT_BUF
+#define RTOS_STDOUT_BUF 512
+#endif
+
 #endif

@@ -22,6 +22,8 @@ enum {
     SVC_TRACE_COPY  = 11,
     SVC_QUEUE_SEND  = 12,
     SVC_QUEUE_RECV  = 13,
+    SVC_STDOUT_WRITE = 14,
+    SVC_STDOUT_READ = 15,
 };
 
 _Static_assert(RTOS_MAX_TASKS > RTOS_NUM_CORES, "need a task slot beyond the idle tasks");
@@ -208,9 +210,27 @@ int    os_trace_fill(os_trace_t *out);
 void   os_sleep_insert(tcb_t *t, uint32_t wake_tick);
 void   os_sleep_remove(tcb_t *t);
 
+/* Wait queues (sync.c), kernel lock held. Tasks wait in arrival order;
+ * sync_waitq_best() picks the best under the scheduler (ties: first in). */
+typedef struct sync_waitq {
+    tcb_t *head;
+    tcb_t *tail;
+} sync_waitq_t;
+
+tcb_t *sync_waitq_best(const sync_waitq_t *q);
+/* Block t on q (and the sleep list, unless OS_WAIT_FOREVER). frame: its SVC
+ * frame, whose r0 slot gets the result; buf: kept in t->wait_buf. */
+void   sync_wait_block(tcb_t *t, sync_waitq_t *q, uint32_t timeout, uint32_t *frame, void *buf);
+/* End t's wait with result in r0 and make it READY. */
+void   sync_wait_wake(tcb_t *t, int result);
+
 /* Mutexes and semaphores (sync.c), kernel lock held. */
 /* Runs a sync SVC for curr; true if curr blocked. */
 bool   sync_svc(int svc, uint32_t *frame, tcb_t *curr);
+/* Kernel stdout (io.c), kernel lock held. Runs a stdout SVC for curr; true
+ * if curr blocked. */
+bool   io_svc(int svc, uint32_t *frame, tcb_t *curr);
+
 /* t's wait timed out: it has already left the sleep list. */
 void   sync_timeout(tcb_t *t);
 /* t exited or faulted: pass on the mutexes it owns. */

@@ -33,11 +33,6 @@
  * arrival order and scanned for the best waiter on release, so a waiter's
  * rank changing while it waits needs no reordering. */
 
-typedef struct sync_waitq {
-    tcb_t *head;
-    tcb_t *tail;
-} sync_waitq_t;
-
 typedef struct sync_mutex {
     uint32_t handle;           /* 0: slot free */
     tcb_t *owner;
@@ -116,7 +111,7 @@ static void waitq_unlink(sync_waitq_t *q, tcb_t *t)
 }
 
 /* Best waiter under the scheduler's ranking; the earliest arrival on ties. */
-static tcb_t *waitq_best(const sync_waitq_t *q)
+tcb_t *sync_waitq_best(const sync_waitq_t *q)
 {
     tcb_t *best = q->head;
     if (best == NULL) {
@@ -130,7 +125,7 @@ static tcb_t *waitq_best(const sync_waitq_t *q)
     return best;
 }
 
-static void wait_block(tcb_t *t, sync_waitq_t *q, uint32_t timeout, uint32_t *frame, void *buf)
+void sync_wait_block(tcb_t *t, sync_waitq_t *q, uint32_t timeout, uint32_t *frame, void *buf)
 {
     t->state = TASK_BLOCKED;
     sched_remove(t);
@@ -145,7 +140,7 @@ static void wait_block(tcb_t *t, sync_waitq_t *q, uint32_t timeout, uint32_t *fr
 }
 
 /* End t's wait with `result` and make it READY. */
-static void wait_wake(tcb_t *t, int result)
+void sync_wait_wake(tcb_t *t, int result)
 {
     waitq_unlink(t->wait_q, t);
     t->wait_mutex = NULL;
@@ -273,7 +268,7 @@ static tcb_t *best_donor(const tcb_t *t)
 {
     tcb_t *best = NULL;
     for (const sync_mutex_t *m = t->held; m != NULL; m = m->next_held) {
-        tcb_t *w = waitq_best(&m->waiters);
+        tcb_t *w = sync_waitq_best(&m->waiters);
         if (w != NULL && (best == NULL || sched_better(w, best))) {
             best = w;
         }
@@ -332,12 +327,12 @@ static void held_remove(tcb_t *t, sync_mutex_t *m)
 /* m has no owner: give it to its best waiter, if any. */
 static void mutex_hand_off(sync_mutex_t *m)
 {
-    tcb_t *w = waitq_best(&m->waiters);
+    tcb_t *w = sync_waitq_best(&m->waiters);
     if (w == NULL) {
         return;
     }
     held_push(w, m);
-    wait_wake(w, OS_OK);
+    sync_wait_wake(w, OS_OK);
     /* The remaining waiters now donate to w. */
     pi_update(w);
 }
@@ -358,7 +353,7 @@ static bool mutex_lock(tcb_t *curr, sync_mutex_t *m, uint32_t timeout, uint32_t 
         return false;
     }
     curr->wait_mutex = m;
-    wait_block(curr, &m->waiters, timeout, frame, NULL);
+    sync_wait_block(curr, &m->waiters, timeout, frame, NULL);
     pi_update(m->owner);
     return true;
 }
@@ -389,15 +384,15 @@ static bool sem_take(tcb_t *curr, sync_sem_t *s, uint32_t timeout, uint32_t *fra
         frame[0] = (uint32_t)OS_ETIMEOUT;
         return false;
     }
-    wait_block(curr, &s->waiters, timeout, frame, NULL);
+    sync_wait_block(curr, &s->waiters, timeout, frame, NULL);
     return true;
 }
 
 static void sem_give(sync_sem_t *s, uint32_t *frame)
 {
-    tcb_t *w = waitq_best(&s->waiters);
+    tcb_t *w = sync_waitq_best(&s->waiters);
     if (w != NULL) {
-        wait_wake(w, OS_OK);
+        sync_wait_wake(w, OS_OK);
     } else if (s->count < s->max) {
         s->count++;
     } else {
@@ -420,12 +415,12 @@ static bool queue_send(tcb_t *curr, sync_queue_t *q, const void *msg, uint32_t t
         frame[0] = (uint32_t)OS_EINVAL;
         return false;
     }
-    tcb_t *r = waitq_best(&q->receivers);
+    tcb_t *r = sync_waitq_best(&q->receivers);
     if (r != NULL) {
         /* Straight into the waiting receiver's buffer, checked when it
          * started waiting. */
         memcpy(r->wait_buf, msg, q->msg_size);
-        wait_wake(r, OS_OK);
+        sync_wait_wake(r, OS_OK);
     } else if (q->count < q->depth) {
         memcpy(queue_slot(q, q->count), msg, q->msg_size);
         q->count++;
@@ -433,7 +428,7 @@ static bool queue_send(tcb_t *curr, sync_queue_t *q, const void *msg, uint32_t t
         frame[0] = (uint32_t)OS_ETIMEOUT;
         return false;
     } else {
-        wait_block(curr, &q->senders, timeout, frame, (void *)(uintptr_t)msg);
+        sync_wait_block(curr, &q->senders, timeout, frame, (void *)(uintptr_t)msg);
         return true;
     }
     frame[0] = OS_OK;
@@ -451,18 +446,18 @@ static bool queue_recv(tcb_t *curr, sync_queue_t *q, void *buf, uint32_t timeout
             frame[0] = (uint32_t)OS_ETIMEOUT;
             return false;
         }
-        wait_block(curr, &q->receivers, timeout, frame, buf);
+        sync_wait_block(curr, &q->receivers, timeout, frame, buf);
         return true;
     }
     memcpy(buf, queue_slot(q, 0), q->msg_size);
     q->head = (uint16_t)((q->head + 1u) % q->depth);
     q->count--;
     /* The freed slot takes the best blocked sender's message. */
-    tcb_t *s = waitq_best(&q->senders);
+    tcb_t *s = sync_waitq_best(&q->senders);
     if (s != NULL) {
         memcpy(queue_slot(q, q->count), s->wait_buf, q->msg_size);
         q->count++;
-        wait_wake(s, OS_OK);
+        sync_wait_wake(s, OS_OK);
     }
     frame[0] = OS_OK;
     return false;
@@ -525,7 +520,7 @@ bool sync_svc(int svc, uint32_t *frame, tcb_t *curr)
 void sync_timeout(tcb_t *t)
 {
     sync_mutex_t *m = t->wait_mutex;
-    wait_wake(t, OS_ETIMEOUT);
+    sync_wait_wake(t, OS_ETIMEOUT);
     if (m != NULL && m->owner != NULL) {
         /* The owner loses whatever t was donating. */
         pi_update(m->owner);

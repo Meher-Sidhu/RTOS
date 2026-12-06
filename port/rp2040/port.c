@@ -6,6 +6,7 @@
 #include "hardware/structs/scb.h"
 #include "hardware/structs/systick.h"
 #include "hardware/timer.h"
+#include "pico/stdio.h"
 #include "os_internal.h"
 #if RTOS_NUM_CORES > 1
 #include "pico/multicore.h"
@@ -38,6 +39,11 @@ void port_pend_switch(void)
 uint32_t port_time_us(void)
 {
     return time_us_32();
+}
+
+void port_stdout_write(const void *buf, size_t len)
+{
+    stdio_put_string(buf, (int)len, false, true);
 }
 
 void isr_systick(void)

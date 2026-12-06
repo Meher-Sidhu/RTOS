@@ -136,6 +136,44 @@ node tools/emu/run.mjs build-emu/mpu_probe.bin --mpu
     Use the watchdog if that must recover.
 - **Faulted tasks keep their slots,** so their state stays readable.
 
+## Output and devices (`include/rtos/io.h`)
+
+```c
+os_stdout_server_start(1);                  /* once, from main() or a privileged task */
+os_printf("tick %lu\n", os_ticks());        /* from any task, unprivileged too */
+```
+
+- **The stdout buffer.** `os_write()` and `os_printf()` copy into a kernel buffer of
+  `RTOS_STDOUT_BUF` bytes, using a system call.
+  - A write of up to `OS_WRITE_ATOMIC` (128) bytes goes in whole or waits, so one
+    `os_printf` never interleaves with another task's.
+  - `os_printf` formats on the caller's stack with the SDK's `vsnprintf`, which takes no
+    locks, and cuts output at 127 characters.
+  - Before `os_start()`, `os_write` writes straight to stdio.
+- **The stdout server** is a privileged task that drains the buffer with
+  `os_stdout_read()` into the SDK's `stdio_put_string()`. Unprivileged tasks never touch
+  stdio's locks, and only privileged tasks may read the buffer. Privileged code can still
+  call `printf` directly, but its output then mixes with the server's.
+- **Other hardware.** Set up interrupts and peripherals in `main()`, before
+  `os_start()`. Then either:
+  - **Grant** an unprivileged task the one peripheral block it drives
+    (`task_attr_t.grant_base`), when it needs direct register access with tight timing; or
+  - **Run a device server:** a privileged task that owns the device and takes requests
+    from an `os_queue_t`. Unprivileged tasks send it messages and never touch the device:
+
+    ```c
+    static os_queue_t leds = OS_QUEUE_INIT(sizeof(uint32_t), 4);
+
+    static void led_server(void *arg) {            /* TASK_PRIVILEGED */
+        uint32_t mask;
+        for (;;) {
+            os_queue_recv(&leds, &mask, OS_WAIT_FOREVER);
+            gpio_put_masked(LED_MASK, mask);
+        }
+    }
+    /* any task: */  os_queue_send(&leds, &mask, OS_WAIT_FOREVER);
+    ```
+
 ## Kernel memory block
 
 Kernel state lives in one block at the start of RAM, so the MPU can protect it as one

@@ -627,6 +627,10 @@ void os_svc_dispatch(uint32_t *frame)
          * inherited rank may now call for a preemption. */
         reschedule(me, sync_svc(svc_number, frame, curr), true);
         break;
+    case SVC_STDOUT_WRITE:
+    case SVC_STDOUT_READ:
+        reschedule(me, io_svc(svc_number, frame, curr), true);
+        break;
     default:
         frame[0] = (uint32_t)-1;
         break;

@@ -20,6 +20,9 @@ void port_ipi(int core);
 
 uint32_t port_time_us(void);
 
+/* Write to the SDK's stdio (privileged code only: stdio takes locks). */
+void port_stdout_write(const void *buf, size_t len);
+
 static inline int port_core_id(void)
 {
     return (int)sio_hw->cpuid;
