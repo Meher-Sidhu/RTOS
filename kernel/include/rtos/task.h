@@ -18,6 +18,9 @@ typedef void (*task_entry_t)(void *arg);
 
 #define TASK_NO_DEADLINE UINT32_MAX
 
+/* Longest task name kept, including the terminating NUL. */
+#define TASK_NAME_LEN 16
+
 typedef struct tcb {
     uint32_t *sp;
     uint32_t control;
@@ -28,7 +31,8 @@ typedef struct tcb {
     volatile task_state_t state;
     task_entry_t entry;
     void *arg;
-    const char *name;
+    const char *name;       /* name_buf, or NULL if created without a name */
+    char name_buf[TASK_NAME_LEN];
 
     uint32_t period;
     uint32_t rel_deadline;
@@ -54,16 +58,20 @@ typedef struct tcb {
     /* Policy-private: fp_bitmap's ready level this task is linked at. */
     int sched_key;
 
-    /* Blocked on a mutex or semaphore: its wait queue, the next waiter, and
-     * the SVC frame that receives the result. wait_mutex is set for a mutex. */
-    struct os_waitq *wait_q;
+    /* Blocked on a mutex, semaphore or queue: its wait queue, the next
+     * waiter, and the SVC frame that receives the result. wait_mutex is set
+     * for a mutex; wait_buf is the message a queue sender or receiver is
+     * waiting to hand over or fill. All point into kernel memory except
+     * wait_buf, which the kernel checked when the task started waiting. */
+    struct sync_waitq *wait_q;
     struct tcb *wait_next;
     uint32_t *wait_frame;
-    struct os_mutex *wait_mutex;
+    struct sync_mutex *wait_mutex;
+    void *wait_buf;
     /* Mutexes this task owns, and the best task waiting on any of them.
      * The task runs with its donor's rank if that is better than its own
      * (priority inheritance, followed transitively). */
-    struct os_mutex *held;
+    struct sync_mutex *held;
     struct tcb *donor;
 
     /* Lowest word of this task's stack. Stacks live in a separate array so an

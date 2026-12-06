@@ -42,7 +42,7 @@ void task_wait_next_period(void);
 /* A copy of a task's public fields, safe for unprivileged tasks. */
 typedef struct {
     int id;
-    const char *name;
+    char name[TASK_NAME_LEN]; /* "" if created without a name */
     task_state_t state;
     int priority;
     bool inherited;        /* running with a mutex waiter's rank */

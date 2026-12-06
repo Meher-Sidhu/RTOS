@@ -20,6 +20,8 @@ enum {
     SVC_SEM_GIVE    = 9,
     SVC_TASK_INFO   = 10,
     SVC_TRACE_COPY  = 11,
+    SVC_QUEUE_SEND  = 12,
+    SVC_QUEUE_RECV  = 13,
 };
 
 _Static_assert(RTOS_MAX_TASKS > RTOS_NUM_CORES, "need a task slot beyond the idle tasks");
@@ -188,9 +190,10 @@ static inline bool task_is_unprivileged(const tcb_t *t)
 }
 
 void   task_table_init(void);
-/* by_unprivileged: the creator is an unprivileged task, so the new task
- * must be unprivileged too. */
-int    task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr, bool by_unprivileged);
+/* creator: the task asking, or NULL before os_start(). attr must already be
+ * in kernel hands (a copy, for an unprivileged creator); its name is copied
+ * here, and refused (-1) if an unprivileged creator could not read it. */
+int    task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr, const tcb_t *creator);
 void   task_exit_internal(tcb_t *t);
 /* Task whose stack holds sp, or NULL (not on a task stack). */
 tcb_t *task_from_sp(uint32_t sp);

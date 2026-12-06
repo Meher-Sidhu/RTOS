@@ -42,7 +42,7 @@ void task_table_init(void)
     for (int c = 0; c < RTOS_NUM_CORES; c++) {
         task_attr_t idle_attr = { .name = idle_names[c], .priority = 0, .affinity = TASK_CORE(c),
                                   .flags = TASK_PRIVILEGED };
-        task_create_internal(idle_task, NULL, &idle_attr, false);
+        task_create_internal(idle_task, NULL, &idle_attr, NULL);
     }
 }
 
@@ -75,8 +75,25 @@ static bool grant_ok(const task_attr_t *attr, bool by_unprivileged)
     return (base & (size - 1)) == 0 && (base + size <= kstart || base >= kend);
 }
 
-int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr, bool by_unprivileged)
+/* Copy a task name, checking each byte an unprivileged creator passed. */
+static bool copy_name(char *dst, const char *src, const tcb_t *creator)
 {
+    int i = 0;
+    for (; i < TASK_NAME_LEN - 1; i++) {
+        if (creator != NULL && !port_user_readable(creator, &src[i], 1)) {
+            return false;
+        }
+        if ((dst[i] = src[i]) == '\0') {
+            return true;
+        }
+    }
+    dst[i] = '\0';
+    return true;
+}
+
+int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr, const tcb_t *creator)
+{
+    bool by_unprivileged = creator != NULL && task_is_unprivileged(creator);
     if (entry == NULL || attr == NULL || attr->priority < 0 || attr->priority > RTOS_MAX_PRIORITY) {
         return -1;
     }
@@ -101,7 +118,13 @@ int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr,
         if (t->state != TASK_UNUSED || t->on_cpu) {
             continue;
         }
-        t->name = attr->name;
+        if (attr->name == NULL) {
+            t->name = NULL;
+        } else if (copy_name(t->name_buf, attr->name, by_unprivileged ? creator : NULL)) {
+            t->name = t->name_buf;
+        } else {
+            return -1;
+        }
         t->priority = attr->priority;
         t->eff_priority = attr->priority;
         t->entry = entry;
@@ -153,7 +176,7 @@ void task_exit_internal(tcb_t *t)
 int task_create_ex(task_entry_t entry, void *arg, const task_attr_t *attr)
 {
     if (!os_started) {
-        return task_create_internal(entry, arg, attr, false);
+        return task_create_internal(entry, arg, attr, NULL);
     }
     register uint32_t r0 __asm("r0") = (uint32_t)entry;
     register uint32_t r1 __asm("r1") = (uint32_t)arg;
@@ -236,7 +259,6 @@ int task_info_fill(int id, task_info_t *out)
     }
     *out = (task_info_t){
         .id = t->id,
-        .name = t->name,
         .state = t->state,
         .priority = t->priority,
         .inherited = t->donor != NULL,
@@ -249,6 +271,9 @@ int task_info_fill(int id, task_info_t *out)
         .abs_deadline = t->abs_deadline,
         .jobs_skipped = t->jobs_skipped,
     };
+    if (t->name != NULL) {
+        memcpy(out->name, t->name_buf, TASK_NAME_LEN);
+    }
     return 0;
 }
 

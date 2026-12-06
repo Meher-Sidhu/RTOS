@@ -69,33 +69,53 @@ void port_mpu_init(void)
 #endif
 }
 
-bool port_user_writable(const tcb_t *t, const void *p, uint32_t len)
+/* Memory an unprivileged task can reach itself, per the table above. */
+static bool user_access(const tcb_t *t, const void *p, uint32_t len, bool write)
 {
     if (!task_is_unprivileged(t)) {
         return true;
     }
-    uint64_t a = (uintptr_t)p;
-    uint64_t end = a + len;
     if (p == NULL || len == 0) {
         return false;
     }
+    uint64_t a = (uintptr_t)p;
+    uint64_t end = a + len;
+#define WITHIN(lo, hi) (a >= (uint64_t)(lo) && end <= (uint64_t)(hi))
     /* Its own stack above the guard. */
     uint64_t stack = (uintptr_t)t->stack;
-    if (a >= stack + RTOS_STACK_BYTES / 8u && end <= stack + RTOS_STACK_BYTES) {
+    if (WITHIN(stack + RTOS_STACK_BYTES / 8u, stack + RTOS_STACK_BYTES)) {
         return true;
     }
     /* Its grant. */
     if (t->mpu_grant_rasr != 0) {
         uint64_t gbase = t->mpu_grant_rbar & ~0xffu;
-        uint64_t gsize = 2ull << ((t->mpu_grant_rasr >> 1) & 0x1fu);
-        if (a >= gbase && end <= gbase + gsize) {
+        if (WITHIN(gbase, gbase + (2ull << ((t->mpu_grant_rasr >> 1) & 0x1fu)))) {
             return true;
         }
     }
     /* SRAM outside the kernel block. */
     uint64_t kstart = (uintptr_t)__rtos_kernel_start;
     uint64_t kend = (uintptr_t)__rtos_kernel_end;
-    return a >= SRAM_BASE_ADDR && end <= SRAM_END_ADDR && (end <= kstart || a >= kend);
+    if (WITHIN(SRAM_BASE_ADDR, SRAM_END_ADDR) && (end <= kstart || a >= kend)) {
+        return true;
+    }
+    if (write) {
+        return false;
+    }
+    /* Read-only: flash, boot ROM, the public page. */
+    return WITHIN(XIP_BASE_ADDR, XIP_BASE_ADDR + (1u << 24)) || end <= ROM_BASE_ADDR + (1u << 14) /* starts at 0 */ ||
+           WITHIN((uintptr_t)__rtos_kernel_public_start, (uintptr_t)__rtos_kernel_public_end);
+#undef WITHIN
+}
+
+bool port_user_writable(const tcb_t *t, const void *p, uint32_t len)
+{
+    return user_access(t, p, len, true);
+}
+
+bool port_user_readable(const tcb_t *t, const void *p, uint32_t len)
+{
+    return user_access(t, p, len, false);
 }
 
 void port_mpu_task_init(tcb_t *t, uintptr_t grant_base, uint8_t grant_size_log2)

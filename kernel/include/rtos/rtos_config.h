@@ -54,4 +54,23 @@
 #define RTOS_MPU_SRAM_XN 0
 #endif
 
+/* Kernel pools for mutexes, semaphores and queues (sync.h). Objects take a
+ * slot on first use and keep it. Queue storage comes from one arena. */
+#ifndef RTOS_MAX_MUTEXES
+#define RTOS_MAX_MUTEXES 8
+#endif
+#ifndef RTOS_MAX_SEMS
+#define RTOS_MAX_SEMS 8
+#endif
+#ifndef RTOS_MAX_QUEUES
+#define RTOS_MAX_QUEUES 4
+#endif
+#ifndef RTOS_QUEUE_ARENA_BYTES
+#define RTOS_QUEUE_ARENA_BYTES 512
+#endif
+/* Largest queue message. Messages are copied with interrupts off. */
+#ifndef RTOS_QUEUE_MAX_MSG
+#define RTOS_QUEUE_MAX_MSG 64
+#endif
+
 #endif

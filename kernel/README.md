@@ -133,11 +133,12 @@ The block is padded to a whole MPU subregion and is zeroed before `main()`. Kern
 must use `KERNEL_DATA`, `KERNEL_PUBLIC` or `KERNEL_STACKS` (see `os_internal.h`), and must
 not have initialisers.
 
-## Mutexes and semaphores (`include/rtos/sync.h`)
+## Mutexes, semaphores and queues (`include/rtos/sync.h`)
 
 ```c
 static os_mutex_t lock = OS_MUTEX_INIT;
 static os_sem_t   items = OS_SEM_INIT(0, 16);      /* count 0, max 16 */
+static os_queue_t events = OS_QUEUE_INIT(sizeof(event_t), 8);
 
 if (os_mutex_lock(&lock, 10) == OS_OK) {           /* wait up to 10 ticks */
     ...
@@ -145,11 +146,30 @@ if (os_mutex_lock(&lock, 10) == OS_OK) {           /* wait up to 10 ticks */
 }
 os_sem_give(&items);
 os_sem_take(&items, OS_WAIT_FOREVER);
+os_queue_send(&events, &ev, 10);                   /* copies sizeof(event_t) bytes in */
+os_queue_recv(&events, &ev, OS_WAIT_FOREVER);      /* ...and out */
 ```
 
+- **The objects live in kernel memory.** What a task declares is a descriptor: a handle,
+  0 until first use, plus the parameters to create the object with.
+- **First use binds a slot.** The kernel takes a slot from a pool (`RTOS_MAX_MUTEXES`,
+  `RTOS_MAX_SEMS`, `RTOS_MAX_QUEUES`) and writes the handle back. Owner, wait-queue and
+  storage pointers therefore never sit in memory a task can write.
+- **Bad handles and full pools.** A forged or stale handle, or one of the wrong kind,
+  returns `OS_EINVAL`. A full pool returns `OS_ENOSPC`.
+- **Objects are never freed,** so declare them once, not in a function that runs again
+  and again. A copy of a descriptor names the same object.
+- **Queues** copy fixed-size messages, at most `RTOS_QUEUE_MAX_MSG` bytes, into storage from
+  a `RTOS_QUEUE_ARENA_BYTES` arena. A send to a waiting receiver goes straight into its
+  buffer, and a receive from a full queue lets the best blocked sender in.
+- **Memory the kernel reads or writes for a task must be memory that task could reach
+  itself.** That covers descriptors, messages, `task_create` attributes and names, and
+  `task_info` output. Otherwise the call returns an error and touches nothing. Task names
+  are copied into the TCB, truncated to 15 characters.
+
 - Timeouts are in ticks: `OS_NO_WAIT` tries once, `OS_WAIT_FOREVER` never times out.
-  The calls return `OS_OK`, `OS_ETIMEOUT`, `OS_EDEADLK`, `OS_EPERM`, `OS_EOVERFLOW`
-  or `OS_EINVAL`.
+  The calls return `OS_OK`, `OS_ETIMEOUT`, `OS_EDEADLK`, `OS_EPERM`, `OS_EOVERFLOW`,
+  `OS_ENOSPC` or `OS_EINVAL`.
 - **Priority inheritance.** While tasks wait on a mutex, its owner runs with the best of
   their ranks: their priority, or their deadline under EDF. This passes along a chain of
   owners that are themselves blocked. Schedulers rank tasks with `task_prio()` and

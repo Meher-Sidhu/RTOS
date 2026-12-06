@@ -69,6 +69,8 @@ void port_mpu_task_init(tcb_t *t, uintptr_t grant_base, uint8_t grant_size_log2)
  * the guard, its grant, or SRAM outside the kernel block. Always true for a
  * privileged task. Used before the kernel writes on a task's behalf. */
 bool port_user_writable(const tcb_t *t, const void *p, uint32_t len);
+/* The same for reading: also flash, the boot ROM and the public page. */
+bool port_user_readable(const tcb_t *t, const void *p, uint32_t len);
 
 /* Load next's stack and grant regions on this core. Called in PendSV, before
  * the exception return that starts next (which synchronises the change). */

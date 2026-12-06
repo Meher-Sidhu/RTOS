@@ -530,14 +530,22 @@ void os_svc_dispatch(uint32_t *frame)
         task_exit_internal(curr);
         reschedule(me, true, true);
         break;
-    case SVC_CREATE:
-        frame[0] = (uint32_t)task_create_internal((task_entry_t)frame[0], (void *)frame[1],
-                                                  (const task_attr_t *)frame[2],
-                                                  curr != NULL && task_is_unprivileged(curr));
+    case SVC_CREATE: {
+        /* Copy attr first: the caller (or a task on the other core) could
+         * change it while the kernel is reading it. */
+        const task_attr_t *user_attr = (const task_attr_t *)frame[2];
+        task_attr_t attr;
+        if (user_attr == NULL || !port_user_readable(curr, user_attr, sizeof attr)) {
+            frame[0] = (uint32_t)-1;
+            break;
+        }
+        attr = *user_attr;
+        frame[0] = (uint32_t)task_create_internal((task_entry_t)frame[0], (void *)frame[1], &attr, curr);
         /* A new task that outranks a running one starts now, not at the
          * next tick: on the core running the weaker task. */
         reschedule(me, false, true);
         break;
+    }
     case SVC_SLEEP: {
         /* Wake times are compared as signed tick differences. */
         uint32_t ticks = frame[0] > (uint32_t)INT32_MAX ? (uint32_t)INT32_MAX : frame[0];
@@ -567,6 +575,8 @@ void os_svc_dispatch(uint32_t *frame)
     case SVC_MUTEX_UNLOCK:
     case SVC_SEM_TAKE:
     case SVC_SEM_GIVE:
+    case SVC_QUEUE_SEND:
+    case SVC_QUEUE_RECV:
         /* Blocked: choose again. Otherwise a woken waiter or a dropped
          * inherited rank may now call for a preemption. */
         reschedule(me, sync_svc(svc_number, frame, curr), true);
