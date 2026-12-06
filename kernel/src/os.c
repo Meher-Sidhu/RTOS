@@ -25,24 +25,32 @@
  * sets kick_wanted, and the core saving it interrupts it once it is free.
  */
 
-tcb_t *volatile os_curr_tcb[RTOS_NUM_CORES];
-tcb_t *volatile os_next_tcb[RTOS_NUM_CORES];
-volatile bool os_started = false;
-uint32_t os_ready_seq;
+tcb_t *volatile os_curr_tcb[RTOS_NUM_CORES] KERNEL_DATA;
+tcb_t *volatile os_next_tcb[RTOS_NUM_CORES] KERNEL_DATA;
+uint32_t os_ready_seq KERNEL_DATA;
 
-static volatile uint32_t os_tick_count = 0;
-static uint32_t os_start_us = 0;
+/* Read without a system call by os_ticks(), os_tick_to_us() and the sync
+ * wrappers, so unprivileged tasks can use them. */
+volatile bool os_started KERNEL_PUBLIC;
+static volatile uint32_t os_tick_count KERNEL_PUBLIC;
+static uint32_t os_start_us KERNEL_PUBLIC;
 
-static os_trace_t trace;
-static tcb_t *sleep_head;
-static uint32_t cycle_bias;
+static os_trace_t trace KERNEL_DATA;
+static tcb_t *sleep_head KERNEL_DATA;
+static uint32_t cycle_bias KERNEL_DATA;
 /* Set when a core switched a task in after more than half of its current
  * tick had gone, so the next tick doesn't take its slice away after only a
  * fraction of it. Slices then last 0.5-1.5 ticks, 1 on average. */
-static bool slice_fresh[RTOS_NUM_CORES];
+static bool slice_fresh[RTOS_NUM_CORES] KERNEL_DATA;
 #if RTOS_NUM_CORES > 1
-static volatile bool kick_wanted[RTOS_NUM_CORES];
+static volatile bool kick_wanted[RTOS_NUM_CORES] KERNEL_DATA;
 #endif
+
+/* The kernel block is NOLOAD and outside .bss, so crt0 does not clear it. */
+static void __attribute__((constructor)) kernel_block_zero(void)
+{
+    memset(__rtos_kernel_start, 0, (size_t)(__rtos_kernel_end - __rtos_kernel_start));
+}
 
 __attribute__((weak)) void os_tick_hook(uint32_t tick)
 {

@@ -52,6 +52,9 @@ function(rtos_use_scheduler target sched)
         set(src fp_bitmap)
         target_compile_definitions(${target} PRIVATE RTOS_SCHED_ASSIGN_DM)
     endif()
+    # Kernel block first in RAM (see the file for the layout).
+    pico_add_linker_script_override_path(${target} ${CMAKE_CURRENT_LIST_DIR}/port/rp2040/ld
+                                         FILES section_ram_vector_table.incl)
     target_sources(${target} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/kernel/src/sched/sched_${src}.c)
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/kernel/src/sched)
     target_compile_definitions(${target} PRIVATE RTOS_SCHED_NAME="${sched}")

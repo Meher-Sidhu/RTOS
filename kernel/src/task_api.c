@@ -7,12 +7,13 @@
 #include "port.h"
 #include "sched.h"
 
-tcb_t task_table[RTOS_MAX_TASKS];
+tcb_t task_table[RTOS_MAX_TASKS] KERNEL_DATA;
 _Static_assert(RTOS_STACK_GUARD_WORDS > 0 && RTOS_STACK_GUARD_WORDS < RTOS_STACK_WORDS / 4,
                "stack guard must be a small part of the stack");
 
-static uint32_t task_stacks[RTOS_MAX_TASKS][RTOS_STACK_WORDS] __attribute__((aligned(8)));
-volatile uint32_t task_set_generation;
+static uint32_t task_stacks[RTOS_MAX_TASKS][RTOS_STACK_WORDS] KERNEL_STACKS
+    __attribute__((aligned(RTOS_STACK_BYTES)));
+volatile uint32_t task_set_generation KERNEL_DATA;
 
 static void idle_task(void *arg)
 {
@@ -171,10 +172,12 @@ void task_wait_next_period(void)
     __asm volatile ("svc #5" ::: "memory");
 }
 
+/* The id comes from the TCB's position, not its fields: unprivileged tasks
+ * will not be able to read kernel memory. */
 int task_self(void)
 {
     tcb_t *t = os_current();
-    return t ? t->id : -1;
+    return t ? (int)(t - task_table) : -1;
 }
 
 task_state_t task_state(int id)

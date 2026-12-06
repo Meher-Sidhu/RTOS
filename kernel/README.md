@@ -86,6 +86,23 @@ task_info(task_self(), &info);              /* copy, instead of task_get() */
 - There is no memory protection yet: the MPU is not programmed, so an unprivileged task
   can still write any RAM.
 
+## Kernel memory block
+
+Kernel state lives in one block at the start of RAM, so the MPU can protect it as one
+region. [port/rp2040/ld/section_ram_vector_table.incl](../port/rp2040/ld/section_ram_vector_table.incl)
+places it; it overrides one SDK linker include and is added by `rtos_use_scheduler()`.
+In order:
+
+1. **Task stacks.** Each is aligned to its size, which must be a power of two of at least
+   256 bytes (`RTOS_STACK_WORDS * 4`).
+2. **Public page.** At most 256 bytes that unprivileged tasks may read: `os_started`, the
+   tick count and the start time.
+3. **Everything else the kernel owns.**
+
+The block is padded to a whole MPU subregion and is zeroed before `main()`. Kernel globals
+must use `KERNEL_DATA`, `KERNEL_PUBLIC` or `KERNEL_STACKS` (see `os_internal.h`), and must
+not have initialisers.
+
 ## Mutexes and semaphores (`include/rtos/sync.h`)
 
 ```c

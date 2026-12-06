@@ -5,9 +5,9 @@
 #define LEVELS (RTOS_MAX_PRIORITY + 1)
 #define PERIODIC_BASE 16
 
-static tcb_t *heads[LEVELS];
-static uint32_t ready_bits;
-static uint32_t seen_generation;
+static tcb_t *heads[LEVELS] KERNEL_DATA;
+static uint32_t ready_bits KERNEL_DATA;
+static uint32_t seen_generation KERNEL_DATA;
 
 static int clamp(int v, int lo, int hi)
 {

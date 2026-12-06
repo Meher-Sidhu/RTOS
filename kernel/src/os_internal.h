@@ -21,6 +21,26 @@ enum {
 
 _Static_assert(RTOS_MAX_TASKS > RTOS_NUM_CORES, "need a task slot beyond the idle tasks");
 
+/* Kernel memory: one block at the start of RAM (port/rp2040/ld), zeroed
+ * before main(), that the MPU can make privileged-only. Every kernel global
+ * goes in one of these sections and must be zero-initialised: the sections
+ * are NOLOAD, so an initialiser would be lost.
+ *   KERNEL_DATA    privileged only
+ *   KERNEL_PUBLIC  unprivileged tasks may read it (256 bytes in all)
+ *   KERNEL_STACKS  task stacks */
+#define KERNEL_DATA    __attribute__((section(".rtos_kernel.data")))
+#define KERNEL_PUBLIC  __attribute__((section(".rtos_kernel.public")))
+#define KERNEL_STACKS  __attribute__((section(".rtos_kernel.stacks")))
+
+extern char __rtos_kernel_start[], __rtos_kernel_end[];
+extern char __rtos_kernel_public_start[], __rtos_kernel_public_end[];
+
+/* Each stack can be its own MPU region: a power of two, at least 256 bytes,
+ * aligned to its size. */
+#define RTOS_STACK_BYTES (RTOS_STACK_WORDS * 4u)
+_Static_assert(RTOS_STACK_BYTES >= 256 && (RTOS_STACK_BYTES & (RTOS_STACK_BYTES - 1)) == 0,
+               "RTOS_STACK_WORDS * 4 must be a power of two of at least 256 bytes");
+
 #define CORE_MASK_ALL ((1u << RTOS_NUM_CORES) - 1u)
 
 /* Per core: the task whose context is loaded, and the one the scheduler
