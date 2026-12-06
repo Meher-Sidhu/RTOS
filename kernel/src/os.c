@@ -195,13 +195,23 @@ const os_trace_t *os_trace_get(void)
     return &trace;
 }
 
-int os_trace_copy(os_trace_t *out)
+int os_trace_fill(os_trace_t *out)
 {
     if (out == NULL) {
         return -1;
     }
     *out = trace;
     return 0;
+}
+
+int os_trace_copy(os_trace_t *out)
+{
+    if (!port_unprivileged()) {
+        return os_trace_fill(out);
+    }
+    register uint32_t r0 __asm("r0") = (uint32_t)out;
+    __asm volatile ("svc #11" : "+r"(r0) : : "memory");
+    return (int)r0;
 }
 
 void os_trace_reset(void)
@@ -329,6 +339,7 @@ tcb_t *os_switch_context(uint32_t *saved_sp)
     next->on_cpu = true;
     next->core = (int8_t)core;
     os_curr_tcb[core] = next;
+    port_mpu_switch(next);
 #if RTOS_NUM_CORES > 1
     /* prev may be what another core was waiting for. */
     for (int c = 0; c < RTOS_NUM_CORES; c++) {
@@ -539,6 +550,18 @@ void os_svc_dispatch(uint32_t *frame)
     case SVC_WAIT_PERIOD:
         next_period(curr);
         reschedule(me, true, true);
+        break;
+    case SVC_TASK_INFO:
+        /* The kernel writes the copy, so it must land where the caller could
+         * have written it. */
+        frame[0] = port_user_writable(curr, (void *)frame[1], sizeof(task_info_t))
+                       ? (uint32_t)task_info_fill((int)frame[0], (task_info_t *)frame[1])
+                       : (uint32_t)-1;
+        break;
+    case SVC_TRACE_COPY:
+        frame[0] = port_user_writable(curr, (void *)frame[0], sizeof(os_trace_t))
+                       ? (uint32_t)os_trace_fill((os_trace_t *)frame[0])
+                       : (uint32_t)-1;
         break;
     case SVC_MUTEX_LOCK:
     case SVC_MUTEX_UNLOCK:

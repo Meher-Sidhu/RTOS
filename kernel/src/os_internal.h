@@ -5,6 +5,7 @@
 #include "sched.h"
 #include "task.h"
 #include "task_api.h"
+#include "os.h"
 
 enum {
     SVC_START       = 0,
@@ -17,6 +18,8 @@ enum {
     SVC_MUTEX_UNLOCK = 7,
     SVC_SEM_TAKE    = 8,
     SVC_SEM_GIVE    = 9,
+    SVC_TASK_INFO   = 10,
+    SVC_TRACE_COPY  = 11,
 };
 
 _Static_assert(RTOS_MAX_TASKS > RTOS_NUM_CORES, "need a task slot beyond the idle tasks");
@@ -191,6 +194,9 @@ int    task_create_internal(task_entry_t entry, void *arg, const task_attr_t *at
 void   task_exit_internal(tcb_t *t);
 /* Task whose stack holds sp, or NULL (not on a task stack). */
 tcb_t *task_from_sp(uint32_t sp);
+/* task_info() and os_trace_copy() without the system call. */
+int    task_info_fill(int id, task_info_t *out);
+int    os_trace_fill(os_trace_t *out);
 
 /* Sleep list (os.c), kernel lock held. */
 void   os_sleep_insert(tcb_t *t, uint32_t wake_tick);

@@ -69,6 +69,13 @@ typedef struct tcb {
     /* Lowest word of this task's stack. Stacks live in a separate array so an
      * overflow hits the guard words, not the kernel's links in this TCB. */
     uint32_t *stack;
+
+    /* MPU RBAR/RASR values PendSV loads for this task (RTOS_MPU): its stack
+     * and its peripheral grant (RASR 0 = none). */
+    uint32_t mpu_stack_rbar;
+    uint32_t mpu_stack_rasr;
+    uint32_t mpu_grant_rbar;
+    uint32_t mpu_grant_rasr;
 } tcb_t;
 
 #define TCB_OFFSET_SP       0

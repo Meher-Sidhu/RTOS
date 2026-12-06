@@ -26,6 +26,7 @@ target_sources(rtos INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/kernel/src/task_api.c
     ${CMAKE_CURRENT_LIST_DIR}/kernel/src/sync.c
     ${CMAKE_CURRENT_LIST_DIR}/port/rp2040/port.c
+    ${CMAKE_CURRENT_LIST_DIR}/port/rp2040/mpu.c
     ${CMAKE_CURRENT_LIST_DIR}/port/rp2040/pendsv.S
     ${CMAKE_CURRENT_LIST_DIR}/port/rp2040/svc.S
 )
@@ -79,6 +80,12 @@ rtos_app(hello apps/hello/main.c)
 # Bare metal: no RTOS.
 rtos_app(mpu_test apps/mpu_test/main.c)
 target_link_libraries(mpu_test PRIVATE hardware_exception)
+
+# The kernel's MPU layout probed one access at a time (tools/emu/mpu_probes.mjs).
+rtos_app(mpu_probe apps/mpu_probe/main.c)
+target_link_libraries(mpu_probe PRIVATE rtos hardware_exception hardware_uart)
+target_compile_definitions(mpu_probe PRIVATE RTOS_MPU=1)
+rtos_use_scheduler(mpu_probe fp_bitmap)
 
 set(GAME_DEMO_SRCS
     apps/game_demo/main.c
@@ -203,12 +210,12 @@ foreach(sched ${RTOS_SCHEDULERS})
 
     rtos_app(kernel_tests_${sched} apps/kernel_tests/main.c)
     target_link_libraries(kernel_tests_${sched} PRIVATE rtos)
-    target_compile_definitions(kernel_tests_${sched} PRIVATE RTOS_MAX_TASKS=16)
+    target_compile_definitions(kernel_tests_${sched} PRIVATE RTOS_MAX_TASKS=16 RTOS_MPU=1)
     rtos_use_scheduler(kernel_tests_${sched} ${sched})
 
     rtos_app(kernel_tests_1core_${sched} apps/kernel_tests/main.c)
     target_link_libraries(kernel_tests_1core_${sched} PRIVATE rtos)
-    target_compile_definitions(kernel_tests_1core_${sched} PRIVATE RTOS_MAX_TASKS=16 RTOS_NUM_CORES=1)
+    target_compile_definitions(kernel_tests_1core_${sched} PRIVATE RTOS_MAX_TASKS=16 RTOS_NUM_CORES=1 RTOS_MPU=1)
     rtos_use_scheduler(kernel_tests_1core_${sched} ${sched})
 
     target_link_libraries(sched_bench_${sched} PRIVATE rtos hardware_gpio)

@@ -82,9 +82,39 @@ task_info(task_self(), &info);              /* copy, instead of task_get() */
 - `task_self()` finds the task from its stack pointer, so it needs neither the core
   number nor masked interrupts.
 - `task_get()` and `os_trace_get()` return pointers into kernel memory and are for
-  privileged code. `task_info()` and `os_trace_copy()` return copies.
-- There is no memory protection yet: the MPU is not programmed, so an unprivileged task
-  can still write any RAM.
+  privileged code. `task_info()` and `os_trace_copy()` return copies: from an unprivileged
+  task they are system calls, and the kernel refuses to write the copy anywhere the task
+  could not write itself.
+- Without `RTOS_MPU=1` there is no memory protection, and an unprivileged task can still
+  write any RAM.
+
+## Memory protection (`RTOS_MPU=1`)
+
+[port/rp2040/mpu.c](../port/rp2040/mpu.c) programs the MPU on each core. Privileged code
+is unaffected. An unprivileged task can reach:
+
+- flash and the boot ROM (read and execute);
+- SRAM outside the kernel block, and its own stack above a guard;
+- the kernel's public page, read-only;
+- SIO, except the spinlocks;
+- one optional grant (`task_attr_t.grant_base` and `grant_size_log2`), typically one
+  peripheral block.
+
+The guard is the lowest 1/8 of the task's stack: 128 bytes with the default 1 KB stacks.
+PendSV swaps the stack and grant regions on every switch.
+
+- **Grants** must be aligned to their size and must stay clear of the kernel block. Only
+  privileged code can give one.
+- **`RTOS_MPU_SRAM_XN=1`** also stops unprivileged tasks executing from SRAM. It is off by
+  default, because SDK functions placed in RAM would fault.
+- **Faults are not contained yet.** A task that breaks a rule takes a HardFault, which
+  stops the system.
+
+`mpu_probe` checks the layout, one access per emulator run:
+
+```sh
+node tools/emu/mpu_probes.mjs build-emu/mpu_probe.bin
+```
 
 ## Kernel memory block
 

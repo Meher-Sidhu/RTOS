@@ -57,6 +57,24 @@ tcb_t *task_from_sp(uint32_t sp)
     return &task_table[off / sizeof task_stacks[0]];
 }
 
+/* A grant is an MPU region: a power of two of at least 256 bytes, aligned to
+ * its size. It outranks the kernel's own regions, so it must stay clear of
+ * the kernel block, and only privileged code may hand one out. */
+static bool grant_ok(const task_attr_t *attr, bool by_unprivileged)
+{
+    if (attr->grant_size_log2 == 0) {
+        return attr->grant_base == 0;
+    }
+    if (by_unprivileged || attr->grant_size_log2 < 8 || attr->grant_size_log2 > 31) {
+        return false;
+    }
+    uint64_t size = 1ull << attr->grant_size_log2;
+    uint64_t base = attr->grant_base;
+    uint64_t kstart = (uintptr_t)__rtos_kernel_start;
+    uint64_t kend = (uintptr_t)__rtos_kernel_end;
+    return (base & (size - 1)) == 0 && (base + size <= kstart || base >= kend);
+}
+
 int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr, bool by_unprivileged)
 {
     if (entry == NULL || attr == NULL || attr->priority < 0 || attr->priority > RTOS_MAX_PRIORITY) {
@@ -65,6 +83,9 @@ int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr,
     if ((attr->flags & ~(TASK_PRIVILEGED | TASK_UNPRIVILEGED)) != 0 ||
         (attr->flags & TASK_PRIVILEGED && attr->flags & TASK_UNPRIVILEGED) ||
         (by_unprivileged && attr->flags & TASK_PRIVILEGED)) {
+        return -1;
+    }
+    if (!grant_ok(attr, by_unprivileged)) {
         return -1;
     }
     bool unprivileged = by_unprivileged || (attr->flags & TASK_UNPRIVILEGED) ||
@@ -109,6 +130,7 @@ int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr,
         for (int g = 0; g < RTOS_STACK_GUARD_WORDS; g++) {
             t->stack[g] = RTOS_STACK_CANARY;
         }
+        port_mpu_task_init(t, attr->grant_base, attr->grant_size_log2);
         t->sp = port_init_stack(&t->stack[RTOS_STACK_WORDS], entry, arg, task_exit_trampoline);
         task_set_generation++;
         task_make_ready(t);
@@ -182,6 +204,10 @@ int task_self(void)
 
 task_state_t task_state(int id)
 {
+    if (port_unprivileged()) {
+        task_info_t info;
+        return task_info(id, &info) == 0 ? info.state : TASK_UNUSED;
+    }
     tcb_t *t = task_table_get(id);
     return t ? t->state : TASK_UNUSED;
 }
@@ -192,6 +218,17 @@ const tcb_t *task_get(int id)
 }
 
 int task_info(int id, task_info_t *out)
+{
+    if (!port_unprivileged()) {
+        return task_info_fill(id, out);
+    }
+    register uint32_t r0 __asm("r0") = (uint32_t)id;
+    register uint32_t r1 __asm("r1") = (uint32_t)out;
+    __asm volatile ("svc #10" : "+r"(r0) : "r"(r1) : "memory");
+    return (int)r0;
+}
+
+int task_info_fill(int id, task_info_t *out)
 {
     const tcb_t *t = task_table_get(id);
     if (t == NULL || out == NULL) {
@@ -217,11 +254,23 @@ int task_info(int id, task_info_t *out)
 
 uint32_t task_release_us(void)
 {
+    if (port_unprivileged()) {
+        task_info_t info;
+        task_info(task_self(), &info);
+        return os_tick_to_us(info.next_release);
+    }
     return os_tick_to_us(os_current()->next_release);
 }
 
 uint32_t task_deadline_us(void)
 {
-    tcb_t *t = os_current();
-    return t->abs_deadline == TASK_NO_DEADLINE ? UINT32_MAX : os_tick_to_us(t->abs_deadline);
+    uint32_t dl;
+    if (port_unprivileged()) {
+        task_info_t info;
+        task_info(task_self(), &info);
+        dl = info.abs_deadline;
+    } else {
+        dl = os_current()->abs_deadline;
+    }
+    return dl == TASK_NO_DEADLINE ? UINT32_MAX : os_tick_to_us(dl);
 }

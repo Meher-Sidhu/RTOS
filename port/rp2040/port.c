@@ -93,6 +93,8 @@ static void __attribute__((noreturn)) core_start(void)
     systick_hw->cvr = 0;
     systick_hw->csr = SYST_CSR_CLKSOURCE | SYST_CSR_TICKINT | SYST_CSR_ENABLE;
 
+    port_mpu_init();
+
     __asm volatile ("svc #0" ::: "memory");
     for (;;) {
     }

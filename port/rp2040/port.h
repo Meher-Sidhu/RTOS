@@ -48,6 +48,45 @@ static inline uint32_t port_sp(void)
     return sp;
 }
 
+/* ---- MPU (mpu.c) ----------------------------------------------------- */
+
+#define PORT_MPU_AP_PRIV_RW  1u  /* privileged read/write, unprivileged none */
+#define PORT_MPU_AP_USER_RO  2u  /* privileged read/write, unprivileged read */
+#define PORT_MPU_AP_FULL     3u  /* read/write for both */
+#define PORT_MPU_AP_RO       6u  /* read-only for both */
+#define PORT_MPU_RASR(size_log2, ap, xn, srd) \
+    (((xn) ? 1u << 28 : 0u) | (uint32_t)(ap) << 24 | (uint32_t)(srd) << 8 | ((uint32_t)(size_log2) - 1u) << 1 | 1u)
+
+#define PORT_MPU_REGION_STACK 5u
+#define PORT_MPU_REGION_GRANT 7u
+
+/* This core's fixed regions; enables the MPU. No-op without RTOS_MPU. */
+void port_mpu_init(void);
+/* Compute t's stack and grant region values (t->stack must be set). */
+void port_mpu_task_init(tcb_t *t, uintptr_t grant_base, uint8_t grant_size_log2);
+
+/* True if unprivileged task t could write [p, p+len) itself: its stack above
+ * the guard, its grant, or SRAM outside the kernel block. Always true for a
+ * privileged task. Used before the kernel writes on a task's behalf. */
+bool port_user_writable(const tcb_t *t, const void *p, uint32_t len);
+
+/* Load next's stack and grant regions on this core. Called in PendSV, before
+ * the exception return that starts next (which synchronises the change). */
+static inline void port_mpu_switch(const tcb_t *next)
+{
+#if RTOS_MPU
+    volatile uint32_t *rbar = (volatile uint32_t *)0xe000ed9cu;
+    volatile uint32_t *rasr = (volatile uint32_t *)0xe000eda0u;
+    *rbar = next->mpu_stack_rbar;
+    *rasr = next->mpu_stack_rasr;
+    *rbar = next->mpu_grant_rbar;
+    *rasr = next->mpu_grant_rasr;
+    __asm volatile ("dsb\n isb" ::: "memory");
+#else
+    (void)next;
+#endif
+}
+
 /* Fault the calling unprivileged code: a load from the SCB (CPUID), which
  * only privileged code may read. Harmless when privileged. */
 static inline void port_unprivileged_trap(void)

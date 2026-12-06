@@ -12,6 +12,13 @@ typedef struct {
     uint32_t affinity;
     /* TASK_PRIVILEGED or TASK_UNPRIVILEGED; neither = RTOS_TASKS_PRIVILEGED. */
     uint32_t flags;
+    /* With RTOS_MPU: one block an unprivileged task may read and write
+     * directly, typically one peripheral (e.g. PWM at 0x40050000, 2^12).
+     * 2^grant_size_log2 bytes (8..31) at grant_base, aligned to its size;
+     * 0 = none. It must not overlap the kernel block, and an unprivileged
+     * task cannot hand one out. */
+    uintptr_t grant_base;
+    uint8_t grant_size_log2;
 } task_attr_t;
 
 #define TASK_CORE(n)    (1u << (n))

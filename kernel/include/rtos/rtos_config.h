@@ -40,4 +40,18 @@
 #define RTOS_TASKS_PRIVILEGED 1
 #endif
 
+/* Program the MPU on both cores so unprivileged tasks can reach only flash,
+ * the boot ROM, SRAM outside the kernel block, their own stack (less a
+ * guard at its bottom), the kernel's public page (read-only), part of SIO,
+ * and an optional peripheral grant. Privileged code is unaffected. */
+#ifndef RTOS_MPU
+#define RTOS_MPU 0
+#endif
+
+/* Make SRAM non-executable for unprivileged tasks. Off by default: SDK code
+ * placed in RAM (__not_in_flash_func, .time_critical) would fault. */
+#ifndef RTOS_MPU_SRAM_XN
+#define RTOS_MPU_SRAM_XN 0
+#endif
+
 #endif
