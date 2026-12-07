@@ -72,6 +72,8 @@ function(rtos_app name)
         pico_enable_stdio_usb(${name} 0)
     else()
         pico_enable_stdio_usb(${name} 1)
+        # Output before a host opens the port is lost: give it up to 3 s.
+        target_compile_definitions(${name} PRIVATE PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=3000)
     endif()
     pico_add_extra_outputs(${name})
 endfunction()

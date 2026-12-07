@@ -9,7 +9,7 @@
  *
  *  #  area                       privileged  unprivileged
  *  0  XIP flash, 16 MB           read/exec   read/exec
- *  1  boot ROM, 16 KB            read/exec   read/exec
+ *  1  boot ROM, 16 KB            read/write* read/exec
  *  2  SRAM incl. scratch, 512 KB read/write  read/write (exec unless RTOS_MPU_SRAM_XN)
  *  3  kernel block               read/write  none; subregions past its end off
  *  4  kernel public page, 256 B  read/write  read only
@@ -18,6 +18,11 @@
  *  7  running task's grant       read/write  read/write (if it has one)
  *
  * Regions 5 and 7 change on every context switch (port_mpu_switch).
+ *
+ * (*) The ROM ignores writes, but TinyUSB's USB interrupt stores through a
+ * NULL endpoint-control pointer for endpoint 0 (rp2040_usb.c). Making the
+ * ROM read-only to privileged code turned that into a HardFault in an
+ * interrupt, which halts the core and drops USB.
  *
  * There is no MPU guard at the bottom of a stack. On the M0+, a fault while
  * stacking the HardFault frame locks the core up, and a push into a guard
@@ -59,7 +64,7 @@ void port_mpu_init(void)
 
     mpu_hw->ctrl = 0;
     set_region(0, XIP_BASE_ADDR, PORT_MPU_RASR(24, PORT_MPU_AP_RO, false, 0));
-    set_region(1, ROM_BASE_ADDR, PORT_MPU_RASR(14, PORT_MPU_AP_RO, false, 0));
+    set_region(1, ROM_BASE_ADDR, PORT_MPU_RASR(14, PORT_MPU_AP_USER_RO, false, 0));
     set_region(2, SRAM_BASE_ADDR, PORT_MPU_RASR(19, PORT_MPU_AP_FULL, RTOS_MPU_SRAM_XN, 0));
     set_region(3, kbase, PORT_MPU_RASR(log2_u32(ksize), PORT_MPU_AP_PRIV_RW, true, kernel_srd));
     set_region(4, (uint32_t)(uintptr_t)__rtos_kernel_public_start,
