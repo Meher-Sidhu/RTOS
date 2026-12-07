@@ -6,31 +6,13 @@
 #include "port.h"
 #include "sched.h"
 
-/* SMP model
- *
- * Both cores schedule from one global ready set under one kernel lock
- * (port_lock). Each core has its own SysTick, idle task and current task;
- * core 0's tick also advances time and wakes sleepers.
- *
- * Any core can choose the next task for any core: choosing marks the task
- * RUNNING (reserving it) and sets os_next_tcb[core]; that core then switches
- * to it in PendSV, pended locally or by an inter-core interrupt (port_ipi).
- * When the ready set gains work, the core running the weaker task is
- * preempted first, so new work lands on an idle core instead of displacing
- * a running task.
- *
- * A task stays on_cpu from the moment PendSV loads it until PendSV has saved
- * it again, so a task switched out (or blocked) on one core can't be resumed
- * on the other from a half-saved context. A core that wanted such a task
- * sets kick_wanted, and the core saving it interrupts it once it is free.
- */
+// SMP: one global ready set under one kernel lock; any core may pick the next task for any core
 
 tcb_t *volatile os_curr_tcb[RTOS_NUM_CORES] KERNEL_DATA;
 tcb_t *volatile os_next_tcb[RTOS_NUM_CORES] KERNEL_DATA;
 uint32_t os_ready_seq KERNEL_DATA;
 
-/* Read without a system call by os_ticks(), os_tick_to_us() and the sync
- * wrappers, so unprivileged tasks can use them. */
+// Public so unprivileged tasks can read them without a system call
 volatile bool os_started KERNEL_PUBLIC;
 static volatile uint32_t os_tick_count KERNEL_PUBLIC;
 static uint32_t os_start_us KERNEL_PUBLIC;
@@ -38,15 +20,13 @@ static uint32_t os_start_us KERNEL_PUBLIC;
 static os_trace_t trace KERNEL_DATA;
 static tcb_t *sleep_head KERNEL_DATA;
 static uint32_t cycle_bias KERNEL_DATA;
-/* Set when a core switched a task in after more than half of its current
- * tick had gone, so the next tick doesn't take its slice away after only a
- * fraction of it. Slices then last 0.5-1.5 ticks, 1 on average. */
+// Task switched in late in a tick keeps the next tick too
 static bool slice_fresh[RTOS_NUM_CORES] KERNEL_DATA;
 #if RTOS_NUM_CORES > 1
 static volatile bool kick_wanted[RTOS_NUM_CORES] KERNEL_DATA;
 #endif
 
-/* The kernel block is NOLOAD and outside .bss, so crt0 does not clear it. */
+// Kernel block is NOLOAD, so crt0 does not clear it
 static void __attribute__((constructor)) kernel_block_zero(void)
 {
     memset(__rtos_kernel_start, 0, (size_t)(__rtos_kernel_end - __rtos_kernel_start));
@@ -87,7 +67,7 @@ static tcb_t *pick(int core, tcb_t *curr)
     tcb_t *next = sched_pick_next(curr, core);
 #endif
 #if RTOS_NUM_CORES > 1
-    /* Something better is still being switched out on the other core. */
+    // Something better is still being switched out on the other core
     if (sched_preempt_needed(next, core)) {
         kick_wanted[core] = true;
     }
@@ -96,8 +76,6 @@ static tcb_t *pick(int core, tcb_t *curr)
 }
 
 #ifdef RTOS_TRACE
-/* An inversion: a READY task this core could run outranks the one it chose.
- * Tasks running on the other core are not counted. */
 static void check_inversions(int core, tcb_t *next)
 {
     int max_prio = -1;
@@ -181,7 +159,7 @@ int os_core(void)
 uint32_t os_critical_enter(void)
 {
     if (port_unprivileged()) {
-        /* CPSID would be ignored: fault rather than run unprotected. */
+        // CPSID is ignored when unprivileged: fault instead
         port_unprivileged_trap();
     }
 #if RTOS_NUM_CORES > 1
@@ -229,10 +207,7 @@ void os_trace_reset(void)
     memset(&trace, 0, sizeof trace);
 }
 
-/* In a handler the core can't change under us. In a task, the stack pointer
- * says which task is running without reading the core (the task may migrate
- * between that read and the next) or masking interrupts (an unprivileged
- * task can't). */
+// Use the stack pointer: the task may migrate between reading the core id and using it
 tcb_t *os_current(void)
 {
     if (port_in_handler()) {
@@ -241,8 +216,7 @@ tcb_t *os_current(void)
     return task_from_sp(port_sp());
 }
 
-/* Make `next` the task `core` runs, on behalf of the calling core `me`.
- * Returns true if that differs from the task `core` is running now. */
+// Returns true if core must switch away from its current task
 static bool switch_core(int me, int core, tcb_t *next)
 {
     tcb_t *curr = os_curr_tcb[core];
@@ -272,7 +246,6 @@ static bool switch_core(int me, int core, tcb_t *next)
     return true;
 }
 
-/* Re-run the policy for `core`. Its current task is os_next_tcb[core]. */
 static bool repick(int me, int core)
 {
     return switch_core(me, core, pick(core, os_next_tcb[core]));
@@ -284,7 +257,6 @@ static bool vacant(const tcb_t *t)
     return task_is_idle(t) || t->state != TASK_RUNNING;
 }
 
-/* True if core a runs a weaker task than core b (idle or blocked is weakest). */
 static bool runs_weaker(int a, int b)
 {
     tcb_t *ta = os_next_tcb[a];
@@ -305,11 +277,7 @@ static void preempt_if_needed(int me, int core)
 }
 #endif
 
-/* Re-run the policy after the ready set or this core's task changed.
- * repick_self: this core's task blocked, yielded or used up its slice, so
- * choose again even if nothing strictly better is waiting. mid_tick: called
- * outside the tick, so a task switched in late in the tick keeps the CPU
- * through the next one. */
+// mid_tick: called outside the tick handler
 static void reschedule(int me, bool repick_self, bool mid_tick)
 {
 #if RTOS_NUM_CORES > 1
@@ -351,7 +319,7 @@ tcb_t *os_switch_context(uint32_t *saved_sp)
     os_curr_tcb[core] = next;
     port_mpu_switch(next);
 #if RTOS_NUM_CORES > 1
-    /* prev may be what another core was waiting for. */
+    // prev may be what another core was waiting for
     for (int c = 0; c < RTOS_NUM_CORES; c++) {
         if (c != core && kick_wanted[c]) {
             kick_wanted[c] = false;
@@ -364,9 +332,7 @@ tcb_t *os_switch_context(uint32_t *saved_sp)
     return next;
 }
 
-/* Stop t for good: its context is never restored and its slot is not
- * reused, so task_info() keeps reporting the fault. Mutexes it owned pass to
- * their next waiters. Kernel lock held; the caller reschedules. */
+// Slot is never reused so task_info() keeps reporting the fault
 static void fault_task(tcb_t *t, uint32_t pc)
 {
     t->state = TASK_FAULTED;
@@ -377,8 +343,6 @@ static void fault_task(tcb_t *t, uint32_t pc)
     trace.task_faults++;
 }
 
-/* Fault the running task if its stack canaries were overwritten. pc: where
- * it was found, 0 if unknown. Returns true if it faulted. */
 static bool check_stack(tcb_t *t, uint32_t pc)
 {
     if (t == NULL || task_is_idle(t) || t->state != TASK_RUNNING || task_stack_ok(t)) {
@@ -396,7 +360,6 @@ __attribute__((weak)) void os_fatal_hook(const uint32_t *frame, uint32_t exc_ret
     (void)exc_return;
 }
 
-/* A fault the kernel cannot pin on one task: stop this core. */
 static void __attribute__((noreturn)) os_fatal_fault(uint32_t *frame, uint32_t exc_return)
 {
     __asm volatile ("cpsid i" ::: "memory");
@@ -404,12 +367,7 @@ static void __attribute__((noreturn)) os_fatal_fault(uint32_t *frame, uint32_t e
     os_fatal_halt(frame);
 }
 
-/* HardFault (port/rp2040/hardfault.S). A fault in an unprivileged task's own
- * code is contained: the task is stopped and the core switches away from it
- * (PendSV runs as soon as this handler returns). Such a task holds no
- * hardware lock and cannot mask interrupts, so nothing is left half done. Any
- * other fault (in a handler, the kernel, a privileged task, or an idle task)
- * may have left kernel state, PRIMASK or a spinlock behind, so it is fatal. */
+// Faults in unprivileged task code are contained; anything else is fatal
 void os_fault(uint32_t *frame, uint32_t exc_return)
 {
     int me = port_core_id();
@@ -443,7 +401,6 @@ void os_sleep_insert(tcb_t *t, uint32_t wake_tick)
 #endif
 }
 
-/* Take t off the sleep list if it is on it. */
 void os_sleep_remove(tcb_t *t)
 {
     for (tcb_t **link = &sleep_head; *link != NULL; link = &(*link)->sleep_next) {
@@ -517,12 +474,9 @@ void os_tick(void)
     }
     check_stack(os_curr_tcb[me], 0);
     tcb_t *curr = os_next_tcb[me];
-    /* Switched in mid-tick: let it keep the CPU for one full tick. */
     bool keep = slice_fresh[me] && curr->state == TASK_RUNNING && !sched_preempt_needed(curr, me);
     reschedule(me, !keep, false);
     slice_fresh[me] = false;
-    /* Another core may have chosen a task for this one; switch now rather
-     * than when its interrupt arrives. */
     if (os_next_tcb[me] != os_curr_tcb[me]) {
         port_pend_switch();
     }
@@ -546,7 +500,6 @@ void os_ipi(void)
 
     if (os_curr_tcb[me] != NULL) {
         if (os_next_tcb[me] != os_curr_tcb[me]) {
-            /* The other core chose a task for this one. */
             port_pend_switch();
             slice_fresh[me] = port_tick_past_half();
         }
@@ -571,7 +524,7 @@ void os_svc_dispatch(uint32_t *frame)
     switch (svc_number) {
     case SVC_START:
         if (me == 0) {
-            /* Cost of reading the cycle counter, now that SysTick runs. */
+            // Calibrate cycle counter overhead
             uint32_t a = port_cycle_mark();
             cycle_bias = port_cycle_delta(a, port_cycle_mark());
         }
@@ -587,8 +540,7 @@ void os_svc_dispatch(uint32_t *frame)
         reschedule(me, true, true);
         break;
     case SVC_CREATE: {
-        /* Copy attr first: the caller (or a task on the other core) could
-         * change it while the kernel is reading it. */
+        // Copy attr first: the caller could change it concurrently
         const task_attr_t *user_attr = (const task_attr_t *)frame[2];
         task_attr_t attr;
         if (user_attr == NULL || !port_user_readable(curr, user_attr, sizeof attr)) {
@@ -597,13 +549,10 @@ void os_svc_dispatch(uint32_t *frame)
         }
         attr = *user_attr;
         frame[0] = (uint32_t)task_create_internal((task_entry_t)frame[0], (void *)frame[1], &attr, curr);
-        /* A new task that outranks a running one starts now, not at the
-         * next tick: on the core running the weaker task. */
         reschedule(me, false, true);
         break;
     }
     case SVC_SLEEP: {
-        /* Wake times are compared as signed tick differences. */
         uint32_t ticks = frame[0] > (uint32_t)INT32_MAX ? (uint32_t)INT32_MAX : frame[0];
         if (ticks > 0) {
             block_until(curr, os_tick_count + ticks);
@@ -616,8 +565,7 @@ void os_svc_dispatch(uint32_t *frame)
         reschedule(me, true, true);
         break;
     case SVC_TASK_INFO:
-        /* The kernel writes the copy, so it must land where the caller could
-         * have written it. */
+        // Check the caller could have written out itself
         frame[0] = port_user_writable(curr, (void *)frame[1], sizeof(task_info_t))
                        ? (uint32_t)task_info_fill((int)frame[0], (task_info_t *)frame[1])
                        : (uint32_t)-1;
@@ -633,8 +581,6 @@ void os_svc_dispatch(uint32_t *frame)
     case SVC_SEM_GIVE:
     case SVC_QUEUE_SEND:
     case SVC_QUEUE_RECV:
-        /* Blocked: choose again. Otherwise a woken waiter or a dropped
-         * inherited rank may now call for a preemption. */
         reschedule(me, sync_svc(svc_number, frame, curr), true);
         break;
     case SVC_TIME_US:

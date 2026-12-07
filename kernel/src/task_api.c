@@ -38,7 +38,7 @@ void task_table_init(void)
         task_table[i].state = TASK_UNUSED;
     }
     task_set_generation = 0;
-    /* Free slots are taken lowest first, so idle task c lands in slot c. */
+    // Lowest free slot first, so idle task c lands in slot c
     for (int c = 0; c < RTOS_NUM_CORES; c++) {
         task_attr_t idle_attr = { .name = idle_names[c], .priority = 0, .affinity = TASK_CORE(c),
                                   .flags = TASK_PRIVILEGED };
@@ -48,7 +48,6 @@ void task_table_init(void)
 
 tcb_t *task_from_sp(uint32_t sp)
 {
-    /* sp - 1: an empty stack's sp is one past its top. */
     uintptr_t base = (uintptr_t)task_stacks;
     uintptr_t off = (uintptr_t)sp - 1u - base;
     if ((uintptr_t)sp <= base || off >= sizeof task_stacks) {
@@ -57,9 +56,7 @@ tcb_t *task_from_sp(uint32_t sp)
     return &task_table[off / sizeof task_stacks[0]];
 }
 
-/* A grant is an MPU region: a power of two of at least 256 bytes, aligned to
- * its size. It outranks the kernel's own regions, so it must stay clear of
- * the kernel block, and only privileged code may hand one out. */
+// Grant must be a size-aligned power of two, clear of the kernel block, from privileged code
 static bool grant_ok(const task_attr_t *attr, bool by_unprivileged)
 {
     if (attr->grant_size_log2 == 0) {
@@ -75,7 +72,6 @@ static bool grant_ok(const task_attr_t *attr, bool by_unprivileged)
     return (base & (size - 1)) == 0 && (base + size <= kstart || base >= kend);
 }
 
-/* Copy a task name, checking each byte an unprivileged creator passed. */
 static bool copy_name(char *dst, const char *src, const tcb_t *creator)
 {
     int i = 0;
@@ -113,8 +109,7 @@ int task_create_internal(task_entry_t entry, void *arg, const task_attr_t *attr,
     }
     for (int i = 0; i < RTOS_MAX_TASKS; i++) {
         tcb_t *t = &task_table[i];
-        /* An exited task's slot is reused only once its core has saved it
-         * and left its stack. */
+        // Reuse only once its core has left its stack
         if (t->state != TASK_UNUSED || t->on_cpu) {
             continue;
         }
@@ -218,8 +213,6 @@ void task_wait_next_period(void)
     __asm volatile ("svc #5" ::: "memory");
 }
 
-/* The id comes from the TCB's position, not its fields: unprivileged tasks
- * will not be able to read kernel memory. */
 int task_self(void)
 {
     tcb_t *t = os_current();

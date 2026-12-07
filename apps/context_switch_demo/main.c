@@ -82,7 +82,6 @@ static void monitor(void *arg)
         lo = worker_count[i] < lo ? worker_count[i] : lo;
         hi = worker_count[i] > hi ? worker_count[i] : hi;
     }
-    /* Equal-priority workers share the CPUs evenly, on one core or two. */
     if (!fail && hi > lo + lo / 5)     fail = "equal-priority workers got unequal CPU time";
 
     printf("counts: W0=%lu W1=%lu W2=%lu yields=%lu errors=%lu\n",

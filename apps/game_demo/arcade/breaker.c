@@ -1,14 +1,12 @@
-/* Breaker: keep the ball in play with the paddle and clear the wall.
- * Outlined bricks take two hits. Where the ball lands on the paddle sets
- * its angle. Left/right move, A launches. */
+// Outlined bricks take two hits; paddle hit position sets the angle
 
 #include <string.h>
 #include "arcade.h"
 
-#define TOP       8     /* below the HUD rule */
+#define TOP       8     // below the HUD rule
 #define BRICK_X0  4
 #define BRICK_Y0  11
-#define BRICK_PW  12    /* pitch */
+#define BRICK_PW  12    // pitch
 #define BRICK_PH  5
 #define PADDLE_Y  60
 #define BALL      2
@@ -28,8 +26,7 @@ static const uint16_t pattern_hard[NPATTERNS][BRK_ROWS] = {
     { 0x2AA, 0, 0, 0, 0x2AA },
 };
 
-/* Bounce angles across the paddle, left edge to right edge: sin and cos of
- * -60, -45, -30, -15, 15, 30, 45, 60 degrees, scaled by 256. */
+// sin/cos of -60..60 degrees, scaled by 256
 static const int16_t zone_sin[8] = { -222, -181, -128, -66, 66, 128, 181, 222 };
 static const int16_t zone_cos[8] = { 128, 181, 222, 247, 247, 222, 181, 128 };
 
@@ -40,7 +37,7 @@ static int paddle_w(const game_state_t *s)
 
 static int32_t ball_speed(const game_state_t *s)
 {
-    int32_t base = 320 + 32 * s->level; /* 1.25 px/frame, +0.125 per level */
+    int32_t base = 320 + 32 * s->level; // 1.25 px/frame, +0.125 per level
     if (base > 560) base = 560;
     return base * s->g.brk.speed / 100;
 }
@@ -70,7 +67,6 @@ static void start(game_state_t *s)
     load_level(s);
 }
 
-/* Hits at most one brick under any corner of the ball. */
 static bool hit_brick(game_state_t *s)
 {
     breaker_t *k = &s->g.brk;
@@ -116,7 +112,7 @@ static void lose_ball(game_state_t *s)
     breaker_t *k = &s->g.brk;
     s->lives--;
     if (s->lives == 0) {
-        k->by = FP(80); /* keep it off screen behind the dialog */
+        k->by = FP(80); // keep it off screen behind the dialog
         arcade_game_over(s);
         return;
     }
@@ -152,7 +148,7 @@ static void update(game_state_t *s, const input_t *in)
     }
 
     int ax = k->vx < 0 ? -k->vx : k->vx, ay = k->vy < 0 ? -k->vy : k->vy;
-    int n = (ax > ay ? ax : ay) / 256 + 1; /* at most one pixel per substep */
+    int n = (ax > ay ? ax : ay) / 256 + 1; // at most one pixel per substep
     for (int i = 0; i < n; i++) {
         int16_t sx = (int16_t)(k->vx / n), sy = (int16_t)(k->vy / n);
 

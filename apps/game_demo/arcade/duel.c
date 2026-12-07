@@ -1,6 +1,4 @@
-/* Paddle Duel: you (left, up/down) against the CPU (right). First to 7
- * takes the match; win and the next CPU is quicker. Losing a match ends
- * the game. Score: 10 per point won, 100 per match won. */
+// First to 7 wins the match; each match win makes the CPU quicker
 
 #include <string.h>
 #include "arcade.h"
@@ -14,7 +12,6 @@
 #define WIN      7
 #define FP(px)   ((int32_t)(px) * 256)
 
-/* Bounce angles from the paddle's top to bottom: -50..50 degrees. */
 static const int16_t zone_sin[6] = { -196, -128, -66, 66, 128, 196 };
 static const int16_t zone_cos[6] = { 165, 222, 247, 247, 222, 165 };
 
@@ -25,7 +22,7 @@ static int32_t base_speed(const game_state_t *s)
 
 static int32_t cpu_speed(const game_state_t *s)
 {
-    int32_t v = 230 + 48 * s->level; /* ~0.9 px/frame, quicker each match */
+    int32_t v = 230 + 48 * s->level; // ~0.9 px/frame, quicker each match
     return v > 560 ? 560 : v;
 }
 
@@ -57,7 +54,7 @@ static void launch(game_state_t *s, int zone, int8_t dir, int32_t speed)
 static int32_t speed_now(const duel_t *d)
 {
     int32_t ax = d->vx < 0 ? -d->vx : d->vx, ay = d->vy < 0 ? -d->vy : d->vy;
-    return ax > ay ? ax + ay / 3 : ay + ax / 3; /* cheap length estimate */
+    return ax > ay ? ax + ay / 3 : ay + ax / 3; // cheap length estimate
 }
 
 static void bounce(game_state_t *s, int16_t pad_y, int8_t dir)
@@ -111,8 +108,6 @@ static void update(game_state_t *s, const input_t *in)
     if (in->held & BTN_UP)   move_paddle(&d->py, -512);
     if (in->held & BTN_DOWN) move_paddle(&d->py, 512);
 
-    /* CPU: chase the ball (plus a per-rally aim error) while it approaches,
-     * drift back to the middle otherwise. */
     int32_t target = d->vx > 0 ? d->by + FP(BALL / 2) - FP(PAD_H / 2) + FP(d->aim)
                                : FP(TOP + (FB_H - TOP - PAD_H) / 2);
     int32_t diff = target - d->cy, step = cpu_speed(s);

@@ -1,18 +1,16 @@
-/* Runner: endless side-scroller. A or up jumps (tap for a short hop, hold
- * for full height), down ducks under flying bars or drops faster in the
- * air. It speeds up the further you go; score is distance. */
+// Endless side-scroller; score is distance
 
 #include <string.h>
 #include "arcade.h"
 
-#define GROUND   57     /* y of the ground line */
+#define GROUND   57     // y of the ground line
 #define PLAYER_X 16
 #define FP(px)   ((int32_t)(px) * 256)
 
-#define JUMP_V   845    /* 3.3 px/frame */
-#define GRAVITY  56     /* 0.22 px/frame^2 */
-#define SPEED0   384    /* 1.5 px/frame */
-#define SPEED_MAX 1024  /* 4 px/frame */
+#define JUMP_V   845    // 3.3 px/frame
+#define GRAVITY  56     // 0.22 px/frame^2
+#define SPEED0   384    // 1.5 px/frame
+#define SPEED_MAX 1024  // 4 px/frame
 
 enum { RUN_NONE, RUN_LOW, RUN_TALL, RUN_PAIR, RUN_BAR };
 
@@ -21,7 +19,7 @@ static const shape_t shapes[] = {
     [RUN_LOW]  = { 6, 6, 0 },
     [RUN_TALL] = { 4, 11, 0 },
     [RUN_PAIR] = { 14, 6, 0 },
-    [RUN_BAR]  = { 10, 3, 6 },   /* floats 6 px up: duck under it */
+    [RUN_BAR]  = { 10, 3, 6 },   // floats 6 px up: duck under it
 };
 
 static void start(game_state_t *s)
@@ -48,12 +46,12 @@ static void spawn(game_state_t *s)
         if (r->obs[i].kind != RUN_NONE) {
             continue;
         }
-        uint8_t kinds = r->dist > FP(600) ? 4 : 3; /* bars once warmed up */
+        uint8_t kinds = r->dist > FP(600) ? 4 : 3; // bars once warmed up
         r->obs[i].kind = (uint8_t)(1 + arcade_rand_n(s, kinds));
         r->obs[i].x = FB_W;
         break;
     }
-    /* Leave at least ~22 frames of travel between obstacles. */
+    // At least ~22 frames between obstacles
     int min_gap = 30 + (r->speed * 22) / 256;
     r->gap = (int16_t)(min_gap + (int)arcade_rand_n(s, 70));
 }
@@ -77,7 +75,7 @@ static void update(game_state_t *s, const input_t *in)
     }
     if (!on_ground) {
         if (r->jumping && !(in->held & (BTN_A | BTN_UP)) && r->vy > 256) {
-            r->vy = 256; /* released early: short hop */
+            r->vy = 256; // released early: short hop
         }
         r->vy = (int16_t)(r->vy - GRAVITY - (r->duck ? GRAVITY : 0));
         int32_t y = r->y + r->vy;
@@ -95,12 +93,11 @@ static void update(game_state_t *s, const input_t *in)
     }
     uint32_t sc = r->dist >> 11;
     if (sc / 100 > s->score / 100) {
-        audio_sfx(snd_move); /* every 100 points */
+        audio_sfx(snd_move); // every 100 points
     }
     s->score = sc > 65535 ? 65535 : (uint16_t)sc;
 
-    /* Scroll obstacles. Their x is in whole pixels; carry the fraction via
-     * the distance counter so speed changes stay smooth. */
+    // Carry the sub-pixel fraction via the distance counter
     int px_now = (int)((r->dist >> 8) - ((r->dist - r->speed) >> 8));
     r->gap = (int16_t)(r->gap - px_now);
     if (r->gap <= 0) {
@@ -121,7 +118,7 @@ static void update(game_state_t *s, const input_t *in)
             continue;
         }
         int oy = GROUND - sh->lift - sh->h;
-        /* One pixel of forgiveness on every side. */
+        // One pixel of forgiveness on every side
         if (bx + 1 < o->x + sh->w && o->x < bx + bw - 1 &&
             by + 1 < oy + sh->h && oy < by + bh - 1) {
             r->dying = 45;
@@ -166,9 +163,8 @@ static void render(const game_state_t *s, fb_t *fb)
     int x, y, w, h;
     player_box(r, &x, &y, &w, &h);
     fb_rect(fb, x, y, w, h, true);
-    fb_pixel(fb, x + w - 2, y + 1, false); /* eye */
+    fb_pixel(fb, x + w - 2, y + 1, false); // eye
     if (r->y == 0 && h == 8) {
-        /* Legs: alternate which foot is down while running. */
         bool phase = (r->dist >> 11) & 1;
         fb_pixel(fb, x + (phase ? 1 : 4), y + h - 1, false);
     }

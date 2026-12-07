@@ -1,10 +1,9 @@
-/* Snake: eat, grow, don't hit the walls or yourself. Speeds up as it grows.
- * Turns are buffered (two deep) so quick double-taps are not lost. */
+// Turns are buffered two deep so quick double-taps are not lost
 
 #include <string.h>
 #include "arcade.h"
 
-#define OX 4   /* playfield origin, pixels */
+#define OX 4   // playfield origin, pixels
 #define OY 10
 #define CELL 4
 
@@ -38,7 +37,7 @@ static uint16_t step(uint16_t c, uint8_t d)
 static uint8_t interval(const snake_t *n)
 {
     int faster = (n->len - 4) / 5;
-    return (uint8_t)(8 - (faster > 4 ? 4 : faster)); /* 128 ms down to 64 ms */
+    return (uint8_t)(8 - (faster > 4 ? 4 : faster)); // 128 ms down to 64 ms
 }
 
 static void place_food(game_state_t *s)
@@ -54,7 +53,7 @@ static void place_food(game_state_t *s)
             return;
         }
     }
-    n->food = UINT16_MAX; /* board full */
+    n->food = UINT16_MAX; // board full
 }
 
 static void start(game_state_t *s)
@@ -116,7 +115,7 @@ static void update(game_state_t *s, const input_t *in)
     }
     uint16_t nh = (uint16_t)(hy * SNAKE_W + hx);
     bool grow = nh == n->food;
-    /* Moving into the tail is fine unless growing keeps the tail in place. */
+    // Moving into the tail is fine unless growing
     if (occ_get(n, nh) && (grow || nh != n->tail)) {
         die(s);
         return;
@@ -153,7 +152,7 @@ static void render(const game_state_t *s, fb_t *fb)
     }
 
     if (n->dying && (n->dying / 5) % 2) {
-        return; /* blink */
+        return; // blink
     }
     for (uint16_t c = 0; c < SNAKE_CELLS; c++) {
         if (!occ_get(n, c)) {
@@ -164,7 +163,6 @@ static void render(const game_state_t *s, fb_t *fb)
         if (c == n->head) {
             continue;
         }
-        /* Bridge the gap toward the next segment so the body reads as one. */
         switch (dir_get(n, c)) {
         case DIR_RIGHT: fb_vline(fb, x + 3, y, 3); break;
         case DIR_LEFT:  fb_vline(fb, x - 1, y, 3); break;
@@ -173,7 +171,7 @@ static void render(const game_state_t *s, fb_t *fb)
         }
     }
     int hx = OX + (n->head % SNAKE_W) * CELL, hy = OY + (n->head / SNAKE_W) * CELL;
-    fb_pixel(fb, hx + 1, hy + 1, false); /* eye */
+    fb_pixel(fb, hx + 1, hy + 1, false); // eye
 }
 
 const arcade_game_t game_snake = { "SNAKE", start, update, render };

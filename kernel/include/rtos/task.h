@@ -18,7 +18,6 @@ typedef void (*task_entry_t)(void *arg);
 
 #define TASK_NO_DEADLINE UINT32_MAX
 
-/* Longest task name kept, including the terminating NUL. */
 #define TASK_NAME_LEN 16
 
 typedef struct tcb {
@@ -31,7 +30,7 @@ typedef struct tcb {
     volatile task_state_t state;
     task_entry_t entry;
     void *arg;
-    const char *name;       /* name_buf, or NULL if created without a name */
+    const char *name;
     char name_buf[TASK_NAME_LEN];
 
     uint32_t period;
@@ -40,50 +39,31 @@ typedef struct tcb {
     uint32_t abs_deadline;
     uint32_t wake_tick;
     uint32_t jobs_skipped;
-    /* Order in which tasks last became READY; equal tasks run oldest first. */
     uint32_t ready_seq;
 
-    /* Bit n set: may run on core n. */
-    uint32_t affinity;
-    /* Core this task last ran on, -1 before it first runs. */
-    volatile int8_t core;
-    /* Its context is live on a core: set when PendSV switches it in, cleared
-     * once PendSV has saved it again. A READY task with on_cpu set is still
-     * being switched out and must not be started on another core yet. */
+    uint32_t affinity;      // bit n: may run on core n
+    volatile int8_t core;   // last core run on, -1 before first run
+    // Context still live on a core; must not start elsewhere until cleared
     volatile bool on_cpu;
 
     struct tcb *sched_next;
     struct tcb *sched_prev;
     struct tcb *sleep_next;
-    /* Policy-private: fp_bitmap's ready level this task is linked at. */
     int sched_key;
 
-    /* Blocked on a mutex, semaphore or queue: its wait queue, the next
-     * waiter, and the SVC frame that receives the result. wait_mutex is set
-     * for a mutex; wait_buf is the message a queue sender or receiver is
-     * waiting to hand over or fill. All point into kernel memory except
-     * wait_buf, which the kernel checked when the task started waiting. */
     struct sync_waitq *wait_q;
     struct tcb *wait_next;
     uint32_t *wait_frame;
     struct sync_mutex *wait_mutex;
     void *wait_buf;
-    /* Mutexes this task owns, and the best task waiting on any of them.
-     * The task runs with its donor's rank if that is better than its own
-     * (priority inheritance, followed transitively). */
-    struct sync_mutex *held;
-    struct tcb *donor;
 
-    /* TASK_FAULTED: the faulting instruction, or where overwritten stack
-     * canaries were found (0 if at a tick). */
+    struct sync_mutex *held;
+    struct tcb *donor;      // best waiter on a held mutex (priority inheritance)
+
     uint32_t fault_pc;
 
-    /* Lowest word of this task's stack. Stacks live in a separate array so an
-     * overflow hits the guard words, not the kernel's links in this TCB. */
-    uint32_t *stack;
+    uint32_t *stack;        // lowest word of the stack
 
-    /* MPU RBAR/RASR values PendSV loads for this task (RTOS_MPU): its stack
-     * and its peripheral grant (RASR 0 = none). */
     uint32_t mpu_stack_rbar;
     uint32_t mpu_stack_rasr;
     uint32_t mpu_grant_rbar;

@@ -1,18 +1,13 @@
-/* Arcade shell: game menu, pause and game-over screens, and helpers shared by
- * the games. Implements the game.h interface.
- *
- * Controls everywhere: D-pad + A. Hold B for about a second to pause; the
- * pause screen offers Resume and Quit to menu. */
+// Game menu, pause and game-over screens; hold B ~1 s to pause
 
 #include <stddef.h>
 #include "arcade.h"
 
-/* 0 = start on the menu, N = jump straight into game N (1-based). For
- * unattended emulator runs: run.mjs --set arcade_cfg_autostart=N. */
+// 0 = menu, N = jump to game N (run.mjs --set arcade_cfg_autostart=N)
 volatile const uint32_t arcade_cfg_autostart = 0;
 
-#define PAUSE_HOLD_FRAMES 60   /* ~1 s at 16 ms per frame */
-#define OVER_LOCKOUT      45   /* ignore buttons briefly after losing */
+#define PAUSE_HOLD_FRAMES 60   // ~1 s at 16 ms per frame
+#define OVER_LOCKOUT      45   // ignore buttons briefly after losing
 
 static const arcade_game_t *const games[] = {
     &game_snake, &game_maze, &game_blocks, &game_breaker, &game_duel, &game_runner,
@@ -22,8 +17,6 @@ _Static_assert(sizeof games / sizeof games[0] <= ARCADE_MAX_GAMES, "raise ARCADE
 
 const int8_t dir_dx[4] = { 1, 0, -1, 0 };
 const int8_t dir_dy[4] = { 0, 1, 0, -1 };
-
-/* ---- Sounds -------------------------------------------------------------- */
 
 const note_t snd_move[]   = { { 1200, 8 }, { 0, 0 } };
 const note_t snd_select[] = { { 660, 40 }, { 880, 40 }, { 1320, 60 }, { 0, 0 } };
@@ -44,8 +37,6 @@ const note_t snd_drop[]   = { { 330, 20 }, { 0, 0 } };
 const note_t snd_jump[]   = { { 600, 20 }, { 900, 30 }, { 0, 0 } };
 const note_t snd_score[]  = { { 1320, 30 }, { 1760, 50 }, { 0, 0 } };
 const note_t snd_flash[]  = { { 2000, 20 }, { 1500, 20 }, { 1000, 20 }, { 700, 40 }, { 0, 0 } };
-
-/* ---- Helpers ------------------------------------------------------------- */
 
 uint8_t arcade_dpad_pressed(const input_t *in)
 {
@@ -127,8 +118,6 @@ void arcade_hud(const game_state_t *s, fb_t *fb, bool show_lives)
     fb_hline(fb, 0, 7, FB_W);
 }
 
-/* ---- Shell --------------------------------------------------------------- */
-
 static void start_game(game_state_t *s, uint8_t which)
 {
     s->game = which;
@@ -137,7 +126,7 @@ static void start_game(game_state_t *s, uint8_t which)
     s->level = 0;
     s->b_hold = 0;
     s->new_best = 0;
-    s->rng ^= s->frame * 2654435761u; /* timing of the A press seeds play */
+    s->rng ^= s->frame * 2654435761u; // timing of the A press seeds play
     if (s->rng == 0) {
         s->rng = 1;
     }
@@ -179,7 +168,7 @@ void game_update(game_state_t *s, const input_t *in)
         break;
 
     case MODE_PLAY:
-        /* 255 means "B still held from before"; wait for a release. */
+// 255 means "B still held from before"; wait for a release
         if (in->held & BTN_B) {
             if (s->b_hold < PAUSE_HOLD_FRAMES) {
                 if (++s->b_hold == PAUSE_HOLD_FRAMES) {
@@ -296,7 +285,6 @@ void game_render(const game_state_t *s, fb_t *fb)
     case MODE_PLAY:
         games[s->game]->render(s, fb);
         if (s->b_hold > 10 && s->b_hold < PAUSE_HOLD_FRAMES) {
-            /* Show the pause hold filling up along the bottom edge. */
             fb_hline(fb, 0, FB_H - 1, FB_W * s->b_hold / PAUSE_HOLD_FRAMES);
         }
         break;

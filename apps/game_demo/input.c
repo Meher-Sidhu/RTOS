@@ -10,11 +10,10 @@ static const uint8_t pins[] = {
 };
 #define NBTN (sizeof pins / sizeof pins[0])
 
-/* Owned by the polling task. */
 static uint16_t raw_prev;
 static uint8_t stable_count[NBTN];
 
-/* Shared with the consumer; every access is under input_lock. */
+// Guarded by input_lock
 static os_mutex_t input_lock = OS_MUTEX_INIT;
 static uint16_t held;
 static uint16_t pressed;
@@ -39,7 +38,7 @@ void input_poll(void)
         }
     }
 
-    uint16_t now_held = held; /* only this task writes it */
+    uint16_t now_held = held;
     uint16_t down = 0, up = 0;
     for (unsigned i = 0; i < NBTN; i++) {
         uint16_t m = (uint16_t)(1u << i);

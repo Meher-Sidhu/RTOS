@@ -6,10 +6,7 @@
     .equ TCB_OFFSET_CONTROL, 4
     .equ SIO_CPUID,          0xd0000000
 
-/* Saves r4-r11 of the outgoing task below its hardware frame on the PSP, lets
- * os_switch_context() record it and return the incoming TCB, then restores
- * that task. The outgoing task's on_cpu flag is cleared only after its
- * registers are in memory, so the other core cannot resume it half-saved. */
+// on_cpu is cleared only after registers are saved, so the other core cannot resume a half-saved task
     .text
     .global isr_pendsv
     .type   isr_pendsv, %function

@@ -2,9 +2,7 @@
     .cpu cortex-m0plus
     .thumb
 
-/* HardFault: hand the stacked frame and EXC_RETURN to os_fault(), which
- * either contains the fault to the running task (and returns; PendSV then
- * switches away from it) or calls os_fatal_fault(), which never returns. */
+// os_fault() contains the fault to the task and returns, or never returns
     .text
     .global isr_hardfault
     .type   isr_hardfault, %function
@@ -24,8 +22,7 @@ isr_hardfault:
     .size   isr_hardfault, . - isr_hardfault
     .ltorg
 
-/* Where a core stops after a fatal fault, with r0 = the stacked frame.
- * tools/emu/run.mjs watches for this address. */
+// Fatal fault halt, r0 = frame; tools/emu/run.mjs watches this address
     .global os_fatal_halt
     .type   os_fatal_halt, %function
     .thumb_func

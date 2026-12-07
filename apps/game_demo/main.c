@@ -1,32 +1,4 @@
-/* Handheld-game shell: five periodic tasks around a pluggable game (game.h).
- *
- *  task     period  prio  why
- *  audio     2 ms    5    note edges within 2 ms; late tone changes are audible
- *  input     5 ms    4    4-sample debounce = 20 ms, well under a 16 ms frame + reaction
- *  game     16 ms    3    ~60 Hz logic, fixed timestep
- *  render   33 ms    2    ~30 fps; a 1 KB SPI flush at 8 MHz takes ~1 ms
- *  monitor   1 s     1    timing stats on UART; blocking printf runs here only
- *
- * Priorities follow rate-monotonic order, so the rm/dm/edf builds pick the
- * same order on their own. Each deadline equals its period.
- *
- * Every task runs unprivileged, so with RTOS_MPU (set in CMakeLists.txt)
- * none can reach the kernel's memory or a device it was not given:
- *   audio   PWM registers (grant)
- *   input   GPIO inputs (SIO)
- *   game    nothing but memory
- *   render  SPI0 registers (grant) and GPIO outputs (SIO)
- *   monitor nothing; prints through the kernel's stdout (os_printf)
- * Hardware is set up in main(), before the scheduler starts. Time comes from
- * os_time_us(), a system call here, since the timer is no task's device.
- *
- * Data flow:
- *   input  -> game    input_take(): edges latched under input.c's mutex
- *   game   -> render  game_state_t snapshot copied in/out under state_lock
- *   game   -> audio   single-producer ring of sound effects (audio.c)
- * Unprivileged tasks cannot mask interrupts, so the shared data uses kernel
- * mutexes (priority inheritance included) rather than os_critical_enter().
- */
+// Five periodic unprivileged tasks around a pluggable game; priorities are rate-monotonic
 
 #include <stdio.h>
 #include <string.h>
@@ -53,28 +25,25 @@
 
 _Static_assert(RTOS_TICK_HZ == 1000, "periods below are in ticks and assume a 1 ms tick");
 
-/* Run length in ms before printing a verdict, 0 = run forever. Patchable in
- * the image (tools/emu/run.mjs --set game_cfg_run_ms=N). */
+// 0 = run forever; patchable via run.mjs --set game_cfg_run_ms=N
 #ifdef RTOS_EMU
 volatile const uint32_t game_cfg_run_ms = 3000;
 #else
 volatile const uint32_t game_cfg_run_ms = 0;
 #endif
-/* Print the screen as ASCII every N monitor periods, 0 = never. */
+// 0 = never
 #ifdef RTOS_EMU
 volatile const uint32_t game_cfg_dump_every = 1;
 #else
 volatile const uint32_t game_cfg_dump_every = 0;
 #endif
 
-/* ---- Per-task timing --------------------------------------------------- */
-
 typedef struct {
     const char *name;
     int id;
     uint32_t jobs;
-    uint32_t misses;   /* finished after the absolute deadline */
-    uint32_t max_us;   /* longest execution, release-independent */
+    uint32_t misses;
+    uint32_t max_us;
     uint32_t start;
 } job_stats_t;
 
@@ -104,8 +73,6 @@ static inline void job_end(job_stats_t *s)
     s->jobs++;
 }
 
-/* ---- Shared game state ------------------------------------------------- */
-
 static game_state_t shared_state;
 static os_mutex_t state_lock = OS_MUTEX_INIT;
 
@@ -122,8 +89,6 @@ static void state_snapshot(game_state_t *out)
     *out = shared_state;
     os_mutex_unlock(&state_lock);
 }
-
-/* ---- Tasks ------------------------------------------------------------- */
 
 static void audio_task(void *arg)
 {
@@ -150,7 +115,7 @@ static void input_task(void *arg)
 static void game_task(void *arg)
 {
     job_stats_t *st = arg;
-    static game_state_t state; /* off the 1 KB task stack */
+    static game_state_t state; // off the 1 KB task stack
     state = shared_state;
     for (;;) {
         job_begin(st);
@@ -205,7 +170,6 @@ static const char *check(uint32_t elapsed_ms)
         if (task_state(s->id) == TASK_FAULTED) return "a task faulted (MPU violation or stack overflow)";
         if (s->misses) return "deadline missed";
         if (jobs_skipped(s->id)) return "periodic jobs skipped";
-        /* Allow one job of slack at each end of the window. */
         uint32_t expect = elapsed_ms / period[i];
         if (s->jobs + 1 < expect) return "a task ran fewer jobs than its period implies";
     }
@@ -227,8 +191,6 @@ static void monitor_task(void *arg)
         print_stats(elapsed);
 
         if (game_cfg_dump_every && n % game_cfg_dump_every == 0) {
-            /* Redraw from a snapshot rather than reading the render task's
-             * framebuffer mid-draw. */
             state_snapshot(&view);
             game_render(&view, &copy);
             fb_dump(&copy);
@@ -248,9 +210,7 @@ static void monitor_task(void *arg)
     }
 }
 
-/* ---- Boot -------------------------------------------------------------- */
-
-/* grant_base/grant_log2: the one peripheral block the task drives, or 0. */
+// One peripheral block the task drives, or 0
 static int spawn(task_entry_t fn, void *arg, const char *name, int prio, uint32_t period,
                  uintptr_t grant_base, uint8_t grant_log2)
 {
@@ -276,7 +236,6 @@ int main(void)
     game_init(&shared_state);
 
     os_init();
-    /* PWM and SPI0 are each one 16 KB block (atomic aliases included). */
     stats[T_AUDIO].id  = spawn(audio_task,  &stats[T_AUDIO],  "audio",  5, AUDIO_PERIOD_MS, PWM_BASE, 14);
     stats[T_INPUT].id  = spawn(input_task,  &stats[T_INPUT],  "input",  4, INPUT_PERIOD_MS, 0, 0);
     stats[T_GAME].id   = spawn(game_task,   &stats[T_GAME],   "game",   3, GAME_PERIOD_MS, 0, 0);

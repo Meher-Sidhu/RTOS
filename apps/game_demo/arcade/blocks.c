@@ -1,15 +1,9 @@
-/* Block Drop: a falling-block puzzle on an 8-wide well with its own piece
- * set: three-cell pieces, the usual four-cell shapes, and two five-cell
- * pieces (plus and cup), but no four-long bar. Fill a row to clear it.
- *
- *   left/right  move (hold to repeat)     A  rotate clockwise
- *   down        soft drop                 B  rotate counter-clockwise
- *   up          hard drop                 hold B  pause */
+// Falling-block puzzle on an 8-wide well; no four-long bar
 
 #include <string.h>
 #include "arcade.h"
 
-#define BX 44   /* well origin, pixels */
+#define BX 44   // well origin, pixels
 #define BY 0
 #define CELL 4
 
@@ -18,22 +12,22 @@
 #define CLEAR_FRAMES 18
 
 typedef struct {
-    uint8_t n;          /* bounding box size, rotation is within it */
+    uint8_t n;          // bounding box size, rotation is within it
     uint8_t count;
     uint8_t c[5][2];
 } piece_t;
 
 static const piece_t pieces[] = {
-    { 3, 3, { { 0, 1 }, { 1, 1 }, { 2, 1 } } },                     /* bar of 3 */
-    { 2, 3, { { 0, 0 }, { 0, 1 }, { 1, 1 } } },                     /* corner */
-    { 2, 4, { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } } },           /* square */
-    { 3, 4, { { 0, 1 }, { 1, 1 }, { 2, 1 }, { 1, 0 } } },           /* T */
-    { 3, 4, { { 1, 0 }, { 2, 0 }, { 0, 1 }, { 1, 1 } } },           /* S */
-    { 3, 4, { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 2, 1 } } },           /* Z */
-    { 3, 4, { { 0, 1 }, { 1, 1 }, { 2, 1 }, { 2, 0 } } },           /* L */
-    { 3, 4, { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 2, 1 } } },           /* J */
-    { 3, 5, { { 1, 0 }, { 0, 1 }, { 1, 1 }, { 2, 1 }, { 1, 2 } } }, /* plus */
-    { 3, 5, { { 0, 0 }, { 2, 0 }, { 0, 1 }, { 1, 1 }, { 2, 1 } } }, /* cup */
+    { 3, 3, { { 0, 1 }, { 1, 1 }, { 2, 1 } } },                     // bar of 3
+    { 2, 3, { { 0, 0 }, { 0, 1 }, { 1, 1 } } },                     // corner
+    { 2, 4, { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } } },           // square
+    { 3, 4, { { 0, 1 }, { 1, 1 }, { 2, 1 }, { 1, 0 } } },           // T
+    { 3, 4, { { 1, 0 }, { 2, 0 }, { 0, 1 }, { 1, 1 } } },           // S
+    { 3, 4, { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 2, 1 } } },           // Z
+    { 3, 4, { { 0, 1 }, { 1, 1 }, { 2, 1 }, { 2, 0 } } },           // L
+    { 3, 4, { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 2, 1 } } },           // J
+    { 3, 5, { { 1, 0 }, { 0, 1 }, { 1, 1 }, { 2, 1 }, { 1, 2 } } }, // plus
+    { 3, 5, { { 0, 0 }, { 2, 0 }, { 0, 1 }, { 1, 1 }, { 2, 1 } } }, // cup
 };
 #define NPIECES (sizeof pieces / sizeof pieces[0])
 
@@ -79,7 +73,7 @@ static uint8_t random_piece(game_state_t *s, uint8_t avoid)
 {
     uint8_t p = (uint8_t)arcade_rand_n(s, NPIECES);
     if (p == avoid) {
-        p = (uint8_t)arcade_rand_n(s, NPIECES); /* make repeats rarer */
+        p = (uint8_t)arcade_rand_n(s, NPIECES); // make repeats rarer
     }
     return p;
 }
@@ -201,7 +195,7 @@ static void update(game_state_t *s, const input_t *in)
             dx = (in->held & BTN_LEFT) ? -1 : 1;
         }
         if (b->rep_lr > 200) {
-            b->rep_lr = REPEAT_DELAY; /* keep the counter bounded */
+            b->rep_lr = REPEAT_DELAY; // keep the counter bounded
         }
     } else {
         b->rep_lr = 0;

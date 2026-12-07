@@ -7,20 +7,12 @@
 #include "port.h"
 #include "task_api.h"
 
-/* Kernel stdout.
- *
- * One ring of RTOS_STDOUT_BUF bytes in kernel memory, written by any task and
- * read by privileged ones (the stdout server). Both calls are system calls
- * run under the kernel lock. A write goes in whole or waits: it never
- * splits, so one write is never interleaved with another. Writers wait in
- * arrival order (a new write queues behind waiting ones even if it would
- * fit); readers take whatever is there. A blocked task's length (r1) and
- * buffer stay in its SVC frame and wait_buf until pump() serves it. */
+// Writes go in whole or wait, so they never interleave
 
 _Static_assert(RTOS_STDOUT_BUF >= OS_WRITE_ATOMIC, "RTOS_STDOUT_BUF must hold one atomic write");
 
 static uint8_t out_buf[RTOS_STDOUT_BUF] KERNEL_DATA;
-static uint32_t out_head KERNEL_DATA;   /* oldest byte */
+static uint32_t out_head KERNEL_DATA;
 static uint32_t out_count KERNEL_DATA;
 static sync_waitq_t writers KERNEL_DATA;
 static sync_waitq_t readers KERNEL_DATA;
@@ -45,7 +37,6 @@ static uint32_t take(uint8_t *dst, uint32_t max)
     return n;
 }
 
-/* Serve blocked readers and writers until neither can move. */
 static void pump(void)
 {
     for (;;) {
@@ -100,7 +91,6 @@ bool io_svc(int svc, uint32_t *frame, tcb_t *curr)
         sync_wait_block(curr, &writers, timeout, frame, buf);
         return true;
     }
-    /* SVC_STDOUT_READ */
     if (task_is_unprivileged(curr)) {
         frame[0] = (uint32_t)OS_EPERM;
         return false;
@@ -121,8 +111,6 @@ bool io_svc(int svc, uint32_t *frame, tcb_t *curr)
     sync_wait_block(curr, &readers, timeout, frame, buf);
     return true;
 }
-
-/* ---- Task side ---------------------------------------------------------- */
 
 static int io_call(uint32_t svc_write, const void *buf, size_t len, uint32_t timeout)
 {

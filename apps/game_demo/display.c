@@ -8,8 +8,6 @@
 #include "hardware/spi.h"
 #include "pico/stdlib.h"
 
-/* ---- SSD1306 over SPI ---------------------------------------------------- */
-
 static void lcd_cmd(const uint8_t *c, size_t n)
 {
     gpio_put(PIN_LCD_DC, 0);
@@ -31,29 +29,29 @@ void display_init(void)
         gpio_put(outs[i], 1);
     }
 
-    /* Called before os_start(), so busy-waiting here is fine. */
+    // Runs before os_start(), so busy-waiting is fine
     gpio_put(PIN_LCD_RST, 0);
     sleep_us(10);
     gpio_put(PIN_LCD_RST, 1);
     sleep_us(10);
 
     static const uint8_t init[] = {
-        0xAE,             /* display off */
-        0xD5, 0x80,       /* clock divide */
-        0xA8, 0x3F,       /* multiplex 64 */
-        0xD3, 0x00,       /* offset 0 */
-        0x40,             /* start line 0 */
-        0x8D, 0x14,       /* charge pump on */
-        0x20, 0x00,       /* horizontal addressing */
-        0xA1,             /* segment remap */
-        0xC8,             /* COM scan descending */
-        0xDA, 0x12,       /* COM pins */
-        0x81, 0xCF,       /* contrast */
-        0xD9, 0xF1,       /* precharge */
-        0xDB, 0x40,       /* VCOMH */
-        0xA4,             /* resume from RAM */
-        0xA6,             /* normal (not inverted) */
-        0xAF,             /* display on */
+        0xAE,             // display off
+        0xD5, 0x80,       // clock divide
+        0xA8, 0x3F,       // multiplex 64
+        0xD3, 0x00,       // offset 0
+        0x40,             // start line 0
+        0x8D, 0x14,       // charge pump on
+        0x20, 0x00,       // horizontal addressing
+        0xA1,             // segment remap
+        0xC8,             // COM scan descending
+        0xDA, 0x12,       // COM pins
+        0x81, 0xCF,       // contrast
+        0xD9, 0xF1,       // precharge
+        0xDB, 0x40,       // VCOMH
+        0xA4,             // resume from RAM
+        0xA6,             // normal (not inverted)
+        0xAF,             // display on
     };
     lcd_cmd(init, sizeof init);
 }
@@ -67,8 +65,6 @@ void display_flush(const fb_t *fb)
     spi_write_blocking(spi0, fb->px, sizeof fb->px);
     gpio_put(PIN_LCD_CS, 1);
 }
-
-/* ---- Framebuffer drawing ------------------------------------------------- */
 
 void fb_clear(fb_t *fb)
 {
@@ -121,7 +117,7 @@ void fb_rect(fb_t *fb, int x, int y, int w, int h, bool fill)
     fb_vline(fb, x + w - 1, y, h);
 }
 
-/* Each glyph is 5 rows of 3 bits, packed MSB-first into 15 bits. */
+// Glyph: 5 rows of 3 bits, MSB first
 #define G(a, b, c, d, e) (uint16_t)((a << 12) | (b << 9) | (c << 6) | (d << 3) | (e))
 static const uint16_t font_digits[10] = {
     G(7, 5, 5, 5, 7), G(2, 6, 2, 2, 7), G(7, 1, 7, 4, 7), G(7, 1, 3, 1, 7), G(5, 5, 7, 1, 1),

@@ -1,20 +1,17 @@
-/* Maze Run: clear every dot while three hunters chase you. A sets off a
- * flash (three per level) that freezes the hunters for a few seconds;
- * tagging a frozen hunter sends it home for bonus points. Every 20 s the
- * hunters back off to their corners for 5 s. */
+// A flash freezes the hunters; every 20 s they scatter for 5 s
 
 #include <string.h>
 #include "arcade.h"
 
 #define TILE     4
 #define OY       8
-#define SPEED_PLAYER 6      /* eighths of a pixel per frame */
+#define SPEED_PLAYER 6      // eighths of a pixel per frame
 #define FLASH_FRAMES 190
 #define READY_FRAMES 70
 #define CYCLE_FRAMES (25 * 62)
 #define SCATTER_FRAMES (5 * 62)
 
-/* Verified fully connected (224 open tiles). */
+// Fully connected (224 open tiles)
 static const char map[MAZE_H][MAZE_W + 1] = {
     "################################",
     "#..............................#",
@@ -99,7 +96,6 @@ static void start(game_state_t *s)
     reset_positions(m);
 }
 
-/* Moves one pixel along the current direction unless a wall is ahead. */
 static void move_px(mover_t *m)
 {
     if (m->dir == DIR_NONE) {
@@ -131,7 +127,7 @@ static uint8_t choose_dir(game_state_t *s, int i)
         gx = chaser_corner[i][0];
         gy = chaser_corner[i][1];
     } else if (i == 1 && p->dir != DIR_NONE) {
-        gx += 4 * dir_dx[p->dir]; /* cut the player off */
+        gx += 4 * dir_dx[p->dir]; // cut the player off
         gy += 4 * dir_dy[p->dir];
     } else if (i == 2) {
         int dx = gx - tx, dy = gy - ty;
@@ -155,7 +151,7 @@ static uint8_t choose_dir(game_state_t *s, int i)
             best = d;
         }
     }
-    return best != DIR_NONE ? best : DIR_REVERSE(c->dir); /* dead end */
+    return best != DIR_NONE ? best : DIR_REVERSE(c->dir); // dead end
 }
 
 static void update(game_state_t *s, const input_t *in)
@@ -178,7 +174,7 @@ static void update(game_state_t *s, const input_t *in)
     }
     m->clock++;
 
-    /* Player. A held direction is remembered and taken at the next opening. */
+    // A held direction is taken at the next opening
     mover_t *p = &m->player;
     uint8_t d = arcade_dpad_pressed(in);
     if (d == DIR_NONE) {
@@ -219,7 +215,6 @@ static void update(game_state_t *s, const input_t *in)
         return;
     }
 
-    /* Flash. */
     if ((in->pressed & BTN_A) && m->flashes && !m->stun) {
         m->flashes--;
         m->stun = FLASH_FRAMES;
@@ -231,7 +226,6 @@ static void update(game_state_t *s, const input_t *in)
         m->stun_mask = 0;
     }
 
-    /* Hunters. */
     for (int i = 0; i < MAZE_CHASERS; i++) {
         mover_t *c = &m->chaser[i];
         if (m->stun_mask & (1u << i)) {
@@ -247,7 +241,6 @@ static void update(game_state_t *s, const input_t *in)
         }
     }
 
-    /* Contact. */
     for (int i = 0; i < MAZE_CHASERS; i++) {
         mover_t *c = &m->chaser[i];
         int dx = c->x - p->x, dy = c->y - p->y;
@@ -277,7 +270,6 @@ static void draw_walls(fb_t *fb)
                 continue;
             }
             int x = tx * TILE, y = OY + ty * TILE;
-            /* Outline only the faces that touch a corridor. */
             if (open_tile(tx - 1, ty)) fb_vline(fb, x, y, TILE);
             if (open_tile(tx + 1, ty)) fb_vline(fb, x + TILE - 1, y, TILE);
             if (open_tile(tx, ty - 1)) fb_hline(fb, x, y, TILE);
@@ -327,7 +319,6 @@ static void render(const game_state_t *s, fb_t *fb)
     if (!m->dying || (m->dying / 5) % 2) {
         fb_rect(fb, p->x, OY + p->y, 3, 3, true);
         if (p->dir != DIR_NONE && (s->frame / 6) % 2) {
-            /* Mouth: a notch on the leading edge. */
             fb_pixel(fb, p->x + 1 + dir_dx[p->dir], OY + p->y + 1 + dir_dy[p->dir], false);
         }
     }

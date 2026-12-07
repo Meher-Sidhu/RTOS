@@ -6,7 +6,7 @@
 #include "hardware/gpio.h"
 #include "hardware/pwm.h"
 
-#define SFX_QUEUE_LEN 8 /* power of two */
+#define SFX_QUEUE_LEN 8 // power of two
 #define PWM_CLKDIV    64
 
 typedef struct {
@@ -18,8 +18,7 @@ typedef struct {
 static uint slice;
 static uint chan;
 
-/* Single-producer/single-consumer ring: the game task writes head, the audio
- * task writes tail. Word-sized stores are atomic on the M0+. */
+// SPSC ring: game task writes head, audio task writes tail
 static const note_t *volatile sfx_q[SFX_QUEUE_LEN];
 static volatile uint32_t sfx_head;
 static volatile uint32_t sfx_tail;
@@ -27,11 +26,9 @@ static volatile uint32_t sfx_tail;
 static const note_t *volatile music_req;
 static volatile bool music_changed;
 static volatile uint8_t volume = 4;
-/* Direct tone: hz in the low 16 bits, volume above. One word, so the audio
- * task never sees a half-updated pair. */
+// hz in the low 16 bits, volume above, so updates are one atomic word
 static volatile uint32_t direct_tone;
 
-/* Audio-task-private playback state. */
 static track_t sfx;
 static track_t music;
 static uint16_t playing_hz = UINT16_MAX;
@@ -104,7 +101,6 @@ static void track_start(track_t *t, const note_t *notes, bool loop)
     }
 }
 
-/* Returns false once a non-looping track has finished. */
 static bool track_advance(track_t *t, uint32_t ms)
 {
     while (t->cur && ms) {
@@ -115,7 +111,7 @@ static bool track_advance(track_t *t, uint32_t ms)
         ms -= t->left_ms;
         t->cur++;
         if (!t->cur->ms) {
-            t->cur = t->start; /* loop, or NULL to end */
+            t->cur = t->start;
         }
         t->left_ms = t->cur ? t->cur->ms : 0;
     }
@@ -134,7 +130,6 @@ void audio_update(uint32_t elapsed_ms)
     if (sfx.cur && !track_advance(&sfx, elapsed_ms)) {
         sfx.cur = NULL;
     }
-    /* A newer effect cuts the current one off: fresher feedback wins. */
     while (sfx_tail != sfx_head) {
         uint32_t t = sfx_tail;
         track_start(&sfx, sfx_q[t & (SFX_QUEUE_LEN - 1)], false);

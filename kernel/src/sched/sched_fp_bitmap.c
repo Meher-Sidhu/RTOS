@@ -14,8 +14,6 @@ static int clamp(int v, int lo, int hi)
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
-/* Ready level: the assigned priority, raised to a donor's under priority
- * inheritance. */
 static int level(const tcb_t *t)
 {
     int p = t->eff_priority;
@@ -100,8 +98,7 @@ static int effective_priority(const tcb_t *t)
 }
 #endif
 
-/* Rare (task set changed), so kept out of line: inlined, its register use
- * would slow every sched_add(). */
+// Kept out of line so its register use does not slow sched_add()
 static __attribute__((noinline)) void reassign_all(void)
 {
     bool was_queued[RTOS_MAX_TASKS];
@@ -154,11 +151,7 @@ void sched_remove(tcb_t *t)
     }
 }
 
-/* The rings hold READY tasks only, oldest at the head: a task leaves its
- * ring when chosen to run and rejoins at the tail when switched out, so equal
- * tasks take turns in FIFO order across both cores. A head can still be
- * unusable for this core (pinned elsewhere, or still being switched out), so
- * each ring is walked to the first task this core can take. */
+// Ring heads may be unusable on this core, so walk to the first takeable task
 
 static bool keeps(const tcb_t *curr)
 {
@@ -199,8 +192,6 @@ static tcb_t *first_takeable(tcb_t *h, int core)
     return NULL;
 }
 
-/* Levels below `floor` lose to curr. Walks past levels with nothing this
- * core can take; only reached when the top head is unusable. */
 static __attribute__((noinline)) tcb_t *pick_slow(tcb_t *curr, int core, int floor, uint32_t bits)
 {
     while (bits != 0) {
@@ -217,9 +208,6 @@ static __attribute__((noinline)) tcb_t *pick_slow(tcb_t *curr, int core, int flo
     return floor >= 0 ? curr : task_idle(core);
 }
 
-/* Highest level first. curr keeps the core unless a task at a higher level,
- * or at its own level, can take it. The common case is the head of the top
- * level, which on one core is always takeable. */
 tcb_t *sched_pick_next(tcb_t *curr, int core)
 {
     int floor = keeps(curr) ? level(curr) : -1;

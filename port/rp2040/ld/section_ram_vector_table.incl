@@ -1,18 +1,4 @@
-/* Replaces the Pico SDK's section_ram_vector_table.incl for RTOS targets
- * (rtos_use_scheduler() in CMakeLists.txt adds this directory as a linker
- * script override path). Puts the kernel block first in RAM, then the SDK's
- * RAM vector table as before.
- *
- * The kernel block holds all kernel state, so the MPU can make it one
- * privileged-only region:
- *   - task stacks, each aligned to its own (power-of-two) size so the running
- *     task's stack can be its own MPU region;
- *   - the public page: at most 256 bytes that unprivileged tasks may read
- *     (tick count, start time, whether the kernel has started);
- *   - everything else the kernel owns.
- * It starts at RAM_ORIGIN, which is aligned for any region size, and is
- * padded to a whole MPU subregion: 1/8 of the smallest power of two that
- * holds it. Sections are NOLOAD; os.c zeroes the block before main(). */
+/* Overrides the SDK file: puts the MPU-protected kernel block first in RAM */
 
 SECTIONS
 {
@@ -37,8 +23,7 @@ SECTIONS
            "RTOS kernel public page is larger than 256 bytes")
 
     .ram_vector_table (NOLOAD): {
-        /* VTOR needs 256-byte alignment; the SDK relies on the table being
-         * first in RAM, which it no longer is. */
+        /* VTOR needs 256-byte alignment */
         . = ALIGN(256);
         *(.ram_vector_table)
     } > RAM

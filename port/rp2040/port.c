@@ -52,8 +52,7 @@ void isr_systick(void)
 }
 
 #if RTOS_NUM_CORES > 1
-/* Inter-core reschedule requests go through the SIO FIFO: a write raises
- * SIO_IRQ_PROCn on the other core. The value is ignored. */
+// Inter-core IPI via the SIO FIFO; the value is ignored
 static void isr_ipi(void)
 {
     while (multicore_fifo_rvalid()) {
@@ -69,7 +68,7 @@ void port_ipi(int core)
         sio_hw->fifo_wr = 0;
         __sev();
     }
-    /* A full FIFO already holds a request the other core hasn't seen yet. */
+    // Full FIFO already holds a pending request
 }
 #else
 void port_ipi(int core)
@@ -78,7 +77,7 @@ void port_ipi(int core)
 }
 #endif
 
-/* Runs on each core: exception priorities, NVIC and SysTick are per core. */
+// Per core: exception priorities, NVIC and SysTick are banked
 static void __attribute__((noreturn)) core_start(void)
 {
     exception_set_priority(SVCALL_EXCEPTION, PICO_LOWEST_EXCEPTION_PRIORITY);

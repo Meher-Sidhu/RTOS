@@ -6,9 +6,7 @@
 #include "os_internal.h"
 #include "sched.h"
 
-/* Table-scan schedulers. better(a, b) is true if a should run before b;
- * ties go to the task READY longest, so equal tasks take turns in FIFO order
- * across both cores. */
+// better(a, b): a runs before b; ties go to the task READY longest
 
 static inline bool scan_keeps(const tcb_t *curr)
 {

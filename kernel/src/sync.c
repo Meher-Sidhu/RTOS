@@ -7,34 +7,10 @@
 #include "port.h"
 #include "sched.h"
 
-/* Mutexes, counting semaphores and message queues.
- *
- * The objects live in pools in kernel memory. A task names one through the
- * descriptor it declared (sync.h): a handle, 0 until first use, when the
- * kernel binds a free slot and writes the handle back. A handle is the
- * object kind in its top byte and the slot index + 1 below; a forged or
- * stale one is refused with OS_EINVAL. So the owner, wait-queue and storage
- * pointers the kernel follows are never in memory a task can write.
- *
- * Every operation is a system call and runs with the kernel lock held, so the
- * same code serves one or two cores. A blocked task sits on the object's wait
- * queue and, with a finite timeout, on the sleep list as well; whichever
- * comes first (release or timeout) takes it off the other. Its result is
- * written into the r0 slot of the SVC frame it blocked in, which stays on its
- * stack until it runs again. Memory the kernel reads or writes on a task's
- * behalf (descriptors, messages) is checked against what the task could
- * access itself (port_user_readable/writable).
- *
- * Priority inheritance: an owner's donor is the best task waiting on any of
- * its mutexes. Schedulers rank tasks with task_prio()/task_deadline(), which
- * follow the donor chain, so the boost is transitive and works for every
- * policy. Whenever a donor can change, pi_update() walks up the chain of
- * owners and requeues any READY one at its new rank. Wait queues are kept in
- * arrival order and scanned for the best waiter on release, so a waiter's
- * rank changing while it waits needs no reordering. */
+// Handle = kind tag in the top byte, slot index + 1 below; forged or stale handles get OS_EINVAL
 
 typedef struct sync_mutex {
-    uint32_t handle;           /* 0: slot free */
+    uint32_t handle;           // 0: slot free
     tcb_t *owner;
     struct sync_mutex *next_held;
     sync_waitq_t waiters;
@@ -49,18 +25,18 @@ typedef struct {
 
 typedef struct {
     uint32_t handle;
-    uint8_t *buf;              /* depth * msg_size bytes of the arena */
+    uint8_t *buf;
     uint16_t msg_size;
     uint16_t depth;
-    uint16_t head;             /* oldest message */
+    uint16_t head;
     uint16_t count;
-    sync_waitq_t senders;      /* blocked on a full queue */
-    sync_waitq_t receivers;    /* blocked on an empty queue */
+    sync_waitq_t senders;
+    sync_waitq_t receivers;
 } sync_queue_t;
 
-#define TAG_MUTEX 0x4du /* 'M' */
-#define TAG_SEM   0x53u /* 'S' */
-#define TAG_QUEUE 0x51u /* 'Q' */
+#define TAG_MUTEX 0x4du
+#define TAG_SEM   0x53u
+#define TAG_QUEUE 0x51u
 
 static sync_mutex_t mutexes[RTOS_MAX_MUTEXES] KERNEL_DATA;
 static sync_sem_t sems[RTOS_MAX_SEMS] KERNEL_DATA;
@@ -74,8 +50,6 @@ static bool in_handler(void)
     __asm volatile ("mrs %0, ipsr" : "=r"(ipsr));
     return (ipsr & 0x3fu) != 0;
 }
-
-/* ---- Wait queues -------------------------------------------------------- */
 
 static void waitq_append(sync_waitq_t *q, tcb_t *t)
 {
@@ -110,7 +84,7 @@ static void waitq_unlink(sync_waitq_t *q, tcb_t *t)
     t->wait_q = NULL;
 }
 
-/* Best waiter under the scheduler's ranking; the earliest arrival on ties. */
+// Ties go to the earliest arrival
 tcb_t *sync_waitq_best(const sync_waitq_t *q)
 {
     tcb_t *best = q->head;
@@ -133,13 +107,11 @@ void sync_wait_block(tcb_t *t, sync_waitq_t *q, uint32_t timeout, uint32_t *fram
     t->wait_frame = frame;
     t->wait_buf = buf;
     if (timeout != OS_WAIT_FOREVER) {
-        /* Wake times are compared as signed tick differences. */
         uint32_t ticks = timeout > (uint32_t)INT32_MAX ? (uint32_t)INT32_MAX : timeout;
         os_sleep_insert(t, os_ticks() + ticks);
     }
 }
 
-/* End t's wait with `result` and make it READY. */
 void sync_wait_wake(tcb_t *t, int result)
 {
     waitq_unlink(t->wait_q, t);
@@ -151,14 +123,11 @@ void sync_wait_wake(tcb_t *t, int result)
     task_make_ready(t);
 }
 
-/* ---- Handles ------------------------------------------------------------ */
-
 static uint32_t make_handle(uint32_t tag, int index)
 {
     return tag << 24 | (uint32_t)(index + 1);
 }
 
-/* Slot index for handle h of kind tag, or -1. The slot must hold it. */
 static int handle_index(uint32_t h, uint32_t tag, int slots)
 {
     if (h >> 24 != tag) {
@@ -168,8 +137,7 @@ static int handle_index(uint32_t h, uint32_t tag, int slots)
     return i < (uint32_t)slots ? (int)i : -1;
 }
 
-/* A descriptor the caller could write itself (the kernel may write the
- * handle back): its current handle, read once. */
+// Caller must be able to write the descriptor; handle is read once
 static bool read_handle(const tcb_t *curr, void *desc, uint32_t size, uint32_t *handle)
 {
     if (desc == NULL || !port_user_writable(curr, desc, size)) {
@@ -262,8 +230,6 @@ static sync_queue_t *queue_get(const tcb_t *curr, os_queue_t *d, int *err)
     return i >= 0 && queues[i].handle == h ? &queues[i] : NULL;
 }
 
-/* ---- Priority inheritance ----------------------------------------------- */
-
 static tcb_t *best_donor(const tcb_t *t)
 {
     tcb_t *best = NULL;
@@ -276,8 +242,7 @@ static tcb_t *best_donor(const tcb_t *t)
     return best;
 }
 
-/* t's set of waiters (or a waiter's own rank) changed: recompute donors up
- * the chain of owners and requeue the READY ones at their new rank. */
+// Recompute donors up the owner chain and requeue READY owners
 static void pi_update(tcb_t *t)
 {
     for (int n = 0; t != NULL && n < RTOS_MAX_TASKS; n++) {
@@ -290,7 +255,6 @@ static void pi_update(tcb_t *t)
     }
 }
 
-/* True if t waiting on m would close a cycle of owners. */
 static bool would_deadlock(const sync_mutex_t *m, const tcb_t *t)
 {
     const tcb_t *o = m->owner;
@@ -302,8 +266,6 @@ static bool would_deadlock(const sync_mutex_t *m, const tcb_t *t)
     }
     return false;
 }
-
-/* ---- Mutex -------------------------------------------------------------- */
 
 static void held_push(tcb_t *t, sync_mutex_t *m)
 {
@@ -324,7 +286,6 @@ static void held_remove(tcb_t *t, sync_mutex_t *m)
     m->owner = NULL;
 }
 
-/* m has no owner: give it to its best waiter, if any. */
 static void mutex_hand_off(sync_mutex_t *m)
 {
     tcb_t *w = sync_waitq_best(&m->waiters);
@@ -333,7 +294,6 @@ static void mutex_hand_off(sync_mutex_t *m)
     }
     held_push(w, m);
     sync_wait_wake(w, OS_OK);
-    /* The remaining waiters now donate to w. */
     pi_update(w);
 }
 
@@ -366,12 +326,9 @@ static void mutex_unlock(tcb_t *curr, sync_mutex_t *m, uint32_t *frame)
     }
     held_remove(curr, m);
     mutex_hand_off(m);
-    /* Drop whatever curr inherited through m. */
     pi_update(curr);
     frame[0] = OS_OK;
 }
-
-/* ---- Semaphore ---------------------------------------------------------- */
 
 static bool sem_take(tcb_t *curr, sync_sem_t *s, uint32_t timeout, uint32_t *frame)
 {
@@ -402,8 +359,6 @@ static void sem_give(sync_sem_t *s, uint32_t *frame)
     frame[0] = OS_OK;
 }
 
-/* ---- Queue -------------------------------------------------------------- */
-
 static uint8_t *queue_slot(const sync_queue_t *q, uint32_t n)
 {
     return q->buf + (uint32_t)((q->head + n) % q->depth) * q->msg_size;
@@ -417,8 +372,7 @@ static bool queue_send(tcb_t *curr, sync_queue_t *q, const void *msg, uint32_t t
     }
     tcb_t *r = sync_waitq_best(&q->receivers);
     if (r != NULL) {
-        /* Straight into the waiting receiver's buffer, checked when it
-         * started waiting. */
+        // Receiver buffer was checked when it started waiting
         memcpy(r->wait_buf, msg, q->msg_size);
         sync_wait_wake(r, OS_OK);
     } else if (q->count < q->depth) {
@@ -452,7 +406,6 @@ static bool queue_recv(tcb_t *curr, sync_queue_t *q, void *buf, uint32_t timeout
     memcpy(buf, queue_slot(q, 0), q->msg_size);
     q->head = (uint16_t)((q->head + 1u) % q->depth);
     q->count--;
-    /* The freed slot takes the best blocked sender's message. */
     tcb_t *s = sync_waitq_best(&q->senders);
     if (s != NULL) {
         memcpy(queue_slot(q, q->count), s->wait_buf, q->msg_size);
@@ -462,8 +415,6 @@ static bool queue_recv(tcb_t *curr, sync_queue_t *q, void *buf, uint32_t timeout
     frame[0] = OS_OK;
     return false;
 }
-
-/* ---- Kernel side -------------------------------------------------------- */
 
 bool sync_svc(int svc, uint32_t *frame, tcb_t *curr)
 {
@@ -522,7 +473,6 @@ void sync_timeout(tcb_t *t)
     sync_mutex_t *m = t->wait_mutex;
     sync_wait_wake(t, OS_ETIMEOUT);
     if (m != NULL && m->owner != NULL) {
-        /* The owner loses whatever t was donating. */
         pi_update(m->owner);
     }
 }
@@ -537,10 +487,7 @@ void sync_task_gone(tcb_t *t)
     t->donor = NULL;
 }
 
-/* ---- Task side ---------------------------------------------------------- */
-
-/* Each wrapper traps into os_svc_dispatch with its arguments in r0-r2; the
- * result comes back in r0. The number must match the SVC_* enum. */
+// SVC numbers must match the SVC_* enum
 #define SYNC_CALL(num, obj, a1, a2)                                          \
     do {                                                                     \
         _Static_assert(num >= SVC_MUTEX_LOCK && num <= SVC_QUEUE_RECV &&     \
