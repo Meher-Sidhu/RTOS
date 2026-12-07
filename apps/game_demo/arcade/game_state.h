@@ -79,6 +79,7 @@ typedef struct {
     uint8_t ps, cs;             // points this match
     uint8_t serve_wait;
     int8_t serve_dir;
+    uint8_t p2;                 // right paddle is player 2, not the CPU
 } duel_t;
 
 #define RUN_OBS 4
@@ -96,6 +97,52 @@ typedef struct {
     obstacle_t obs[RUN_OBS];
     uint8_t dying;
 } runner_t;
+
+// Light cycles: 3 px cells under a 10 px HUD
+#define CYC_W     52
+#define CYC_H     38
+#define CYC_CELLS (CYC_W * CYC_H)
+typedef struct {
+    uint8_t trail[2][(CYC_CELLS + 7) / 8];
+    uint8_t x[2], y[2], dir[2], want[2];
+    uint8_t wins[2];
+    uint8_t wait;               // frames until the next step
+    uint8_t ready;              // countdown before a round
+    uint8_t crashed;            // bit 0 = player 1, bit 1 = player 2
+    uint8_t crash_timer;
+    uint8_t p2;                 // player 2 is human
+} cycles_t;
+
+// Twin-stick arena; positions in 1/64 px
+#define AR_BULLETS 10
+#define AR_ENEMIES 14
+#define AR_BOOMS   6
+typedef struct {
+    int16_t x, y, vx, vy;       // vx == vy == 0: unused
+} ar_bullet_t;
+typedef struct {
+    int16_t x, y;               // centre
+    uint8_t kind;               // 0 none, AR_*
+    uint8_t hp;
+} ar_enemy_t;
+typedef struct {
+    uint8_t x, y, t;            // t == 0: unused
+} ar_boom_t;
+typedef struct {
+    int16_t px, py;
+    int8_t fx, fy;              // last move direction, for firing without stick 2
+    int8_t ax, ay;              // current aim, 0 = not aiming
+    uint8_t cool;
+    uint8_t inv;                // invulnerable frames
+    uint8_t bombs;
+    uint8_t spawn;              // frames until the next enemy
+    uint8_t dying;
+    uint8_t flash;              // screen flash after a bomb
+    uint16_t kills;
+    ar_bullet_t b[AR_BULLETS];
+    ar_enemy_t e[AR_ENEMIES];
+    ar_boom_t boom[AR_BOOMS];
+} arena_t;
 
 enum { MODE_MENU, MODE_PLAY, MODE_PAUSE, MODE_OVER };
 
@@ -120,6 +167,8 @@ typedef struct {
         breaker_t brk;
         duel_t duel;
         runner_t run;
+        cycles_t cyc;
+        arena_t ar;
     } g;
 } game_state_t;
 

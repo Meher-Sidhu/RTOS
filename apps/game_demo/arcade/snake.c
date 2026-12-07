@@ -76,7 +76,6 @@ static void start(game_state_t *s)
 static void die(game_state_t *s)
 {
     s->g.snake.dying = 50;
-    audio_sfx(snd_life);
 }
 
 static void update(game_state_t *s, const input_t *in)
@@ -132,7 +131,6 @@ static void update(game_state_t *s, const input_t *in)
     if (grow) {
         n->len++;
         arcade_add_score(s, 1 + n->len / 10);
-        audio_sfx(snd_eat);
         place_food(s);
     }
 }
@@ -174,4 +172,5 @@ static void render(const game_state_t *s, fb_t *fb)
     fb_pixel(fb, hx + 1, hy + 1, false); // eye
 }
 
-const arcade_game_t game_snake = { "SNAKE", start, update, render };
+const arcade_game_t game_snake = { "SNAKE", start, update, render,
+    { COL_BLACK, COL_GREEN, COL_GREY, COL_GREEN }, false, { "STICK 1: STEER", "HOLD B2: PAUSE" } };

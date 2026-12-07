@@ -1,4 +1,4 @@
-// Game menu, pause and game-over screens; hold B ~1 s to pause
+// Game menu, pause and game-over screens; hold B (button 2) ~1 s to pause
 
 #include <stddef.h>
 #include "arcade.h"
@@ -11,6 +11,7 @@ volatile const uint32_t arcade_cfg_autostart = 0;
 
 static const arcade_game_t *const games[] = {
     &game_snake, &game_maze, &game_blocks, &game_breaker, &game_duel, &game_runner,
+    &game_cycles, &game_arena,
 };
 #define NGAMES ((uint8_t)(sizeof games / sizeof games[0]))
 _Static_assert(sizeof games / sizeof games[0] <= ARCADE_MAX_GAMES, "raise ARCADE_MAX_GAMES");
@@ -18,25 +19,6 @@ _Static_assert(sizeof games / sizeof games[0] <= ARCADE_MAX_GAMES, "raise ARCADE
 const int8_t dir_dx[4] = { 1, 0, -1, 0 };
 const int8_t dir_dy[4] = { 0, 1, 0, -1 };
 
-const note_t snd_move[]   = { { 1200, 8 }, { 0, 0 } };
-const note_t snd_select[] = { { 660, 40 }, { 880, 40 }, { 1320, 60 }, { 0, 0 } };
-const note_t snd_back[]   = { { 660, 40 }, { 440, 60 }, { 0, 0 } };
-const note_t snd_pause[]  = { { 990, 30 }, { 0, 30 }, { 990, 30 }, { 0, 0 } };
-const note_t snd_eat[]    = { { 880, 20 }, { 1175, 30 }, { 0, 0 } };
-const note_t snd_hit[]    = { { 520, 16 }, { 0, 0 } };
-const note_t snd_wall[]   = { { 260, 16 }, { 0, 0 } };
-const note_t snd_brick[]  = { { 1046, 24 }, { 0, 0 } };
-const note_t snd_hard[]   = { { 740, 24 }, { 0, 0 } };
-const note_t snd_life[]   = { { 494, 80 }, { 392, 80 }, { 330, 120 }, { 0, 0 } };
-const note_t snd_over[]   = { { 392, 120 }, { 330, 120 }, { 262, 120 }, { 196, 300 }, { 0, 0 } };
-const note_t snd_level[]  = { { 523, 60 }, { 659, 60 }, { 784, 60 }, { 1046, 160 }, { 0, 0 } };
-const note_t snd_line[]   = { { 784, 40 }, { 1046, 60 }, { 0, 0 } };
-const note_t snd_lines4[] = { { 784, 40 }, { 988, 40 }, { 1175, 40 }, { 1568, 120 }, { 0, 0 } };
-const note_t snd_rotate[] = { { 1400, 6 }, { 0, 0 } };
-const note_t snd_drop[]   = { { 330, 20 }, { 0, 0 } };
-const note_t snd_jump[]   = { { 600, 20 }, { 900, 30 }, { 0, 0 } };
-const note_t snd_score[]  = { { 1320, 30 }, { 1760, 50 }, { 0, 0 } };
-const note_t snd_flash[]  = { { 2000, 20 }, { 1500, 20 }, { 1000, 20 }, { 700, 40 }, { 0, 0 } };
 
 uint8_t arcade_dpad_pressed(const input_t *in)
 {
@@ -53,6 +35,24 @@ uint8_t arcade_dpad_held(const input_t *in)
     if (in->held & BTN_DOWN)  return DIR_DOWN;
     if (in->held & BTN_LEFT)  return DIR_LEFT;
     if (in->held & BTN_UP)    return DIR_UP;
+    return DIR_NONE;
+}
+
+uint8_t arcade_dpad2_pressed(const input_t *in)
+{
+    if (in->pressed & BTN_RIGHT2) return DIR_RIGHT;
+    if (in->pressed & BTN_DOWN2)  return DIR_DOWN;
+    if (in->pressed & BTN_LEFT2)  return DIR_LEFT;
+    if (in->pressed & BTN_UP2)    return DIR_UP;
+    return DIR_NONE;
+}
+
+uint8_t arcade_dpad2_held(const input_t *in)
+{
+    if (in->held & BTN_RIGHT2) return DIR_RIGHT;
+    if (in->held & BTN_DOWN2)  return DIR_DOWN;
+    if (in->held & BTN_LEFT2)  return DIR_LEFT;
+    if (in->held & BTN_UP2)    return DIR_UP;
     return DIR_NONE;
 }
 
@@ -85,7 +85,6 @@ void arcade_game_over(game_state_t *s)
     }
     s->mode = MODE_OVER;
     s->mode_timer = 0;
-    audio_sfx(snd_over);
 }
 
 char *arcade_utoa(uint32_t v, char *buf)
@@ -107,7 +106,7 @@ void arcade_hud(const game_state_t *s, fb_t *fb, bool show_lives)
 {
     char buf[12];
     fb_text(fb, 0, 1, arcade_utoa(s->score, buf));
-    int x = FB_W - 4 * 3 - fb_text_width(arcade_utoa(s->best[s->game], buf)) - 1;
+    int x = fb->w - 4 * 3 - fb_text_width(arcade_utoa(s->best[s->game], buf)) - 1;
     x = fb_text(fb, x, 1, "HI ");
     fb_text(fb, x, 1, buf);
     if (show_lives) {
@@ -115,7 +114,7 @@ void arcade_hud(const game_state_t *s, fb_t *fb, bool show_lives)
             fb_rect(fb, 44 + i * 6, 1, 4, 4, true);
         }
     }
-    fb_hline(fb, 0, 7, FB_W);
+    fb_hline(fb, 0, 7, fb->w);
 }
 
 static void start_game(game_state_t *s, uint8_t which)
@@ -153,16 +152,13 @@ void game_update(game_state_t *s, const input_t *in)
 
     switch (s->mode) {
     case MODE_MENU:
-        if (in->pressed & BTN_UP) {
+        if (in->pressed & (BTN_UP | BTN_UP2)) {
             s->sel = (uint8_t)((s->sel + NGAMES - 1) % NGAMES);
-            audio_sfx(snd_move);
         }
-        if (in->pressed & BTN_DOWN) {
+        if (in->pressed & (BTN_DOWN | BTN_DOWN2)) {
             s->sel = (uint8_t)((s->sel + 1) % NGAMES);
-            audio_sfx(snd_move);
         }
-        if (in->pressed & BTN_A) {
-            audio_sfx(snd_select);
+        if (in->pressed & (BTN_A | BTN_D)) {
             start_game(s, s->sel);
         }
         break;
@@ -175,7 +171,6 @@ void game_update(game_state_t *s, const input_t *in)
                     s->mode = MODE_PAUSE;
                     s->pause_sel = 0;
                     s->mode_timer = 0;
-                    audio_sfx(snd_pause);
                     break;
                 }
             }
@@ -186,18 +181,15 @@ void game_update(game_state_t *s, const input_t *in)
         break;
 
     case MODE_PAUSE:
-        if (in->pressed & (BTN_UP | BTN_DOWN)) {
+        if (in->pressed & (BTN_UP | BTN_DOWN | BTN_UP2 | BTN_DOWN2)) {
             s->pause_sel ^= 1;
-            audio_sfx(snd_move);
         }
         if (in->pressed & BTN_A) {
             if (s->pause_sel == 0) {
                 s->mode = MODE_PLAY;
                 s->b_hold = 255;
-                audio_sfx(snd_select);
             } else {
                 s->mode = MODE_MENU;
-                audio_sfx(snd_back);
             }
             s->mode_timer = 0;
         }
@@ -208,12 +200,10 @@ void game_update(game_state_t *s, const input_t *in)
             break;
         }
         if (in->pressed & BTN_A) {
-            audio_sfx(snd_select);
             start_game(s, s->game);
         } else if (in->pressed & BTN_B) {
             s->mode = MODE_MENU;
             s->mode_timer = 0;
-            audio_sfx(snd_back);
         }
         break;
     }
@@ -222,37 +212,42 @@ void game_update(game_state_t *s, const input_t *in)
 static void render_menu(const game_state_t *s, fb_t *fb)
 {
     char buf[12];
-    fb_text_center(fb, 1, "- ARCADE -");
-    fb_hline(fb, 0, 7, FB_W);
+    fb_palette(fb, COL_NAVY, COL_WHITE, COL_YELLOW, COL_CYAN);
+    fb_pen(fb, 2);
+    fb_text_center_big(fb, 3, "ARCADE", 2);
     for (uint8_t i = 0; i < NGAMES; i++) {
-        int y = 10 + i * 9;
+        int y = 18 + i * 13;
         bool sel = i == s->sel;
         if (sel) {
-            fb_rect(fb, 0, y - 2, FB_W, 9, true);
+            fb_pen(fb, 3);
+            fb_rect(fb, 0, y - 2, SCREEN_W, 14, true);
+        } else {
+            fb_pen(fb, 1);
         }
-        fb_text_ex(fb, 6, y, games[i]->name, !sel);
+        fb_text_big(fb, 6, y, games[i]->name, 2, !sel);
         if (s->best[i]) {
             arcade_utoa(s->best[i], buf);
-            fb_text_ex(fb, FB_W - 4 - fb_text_width(buf), y, buf, !sel);
+            fb_text_ex(fb, SCREEN_W - 4 - fb_text_width(buf), y + 3, buf, !sel);
         }
     }
 }
 
 static void dialog(fb_t *fb, int w, int h)
 {
-    int x = (FB_W - w) / 2, y = (FB_H - h) / 2;
+    int x = (fb->w - w) / 2, y = (fb->h - h) / 2;
     fb_clear_rect(fb, x - 1, y - 1, w + 2, h + 2);
     fb_rect(fb, x, y, w, h, false);
 }
 
 static void render_pause(const game_state_t *s, fb_t *fb)
 {
+    int cy = fb->h / 2;
     dialog(fb, 60, 28);
-    fb_text_center(fb, 21, "PAUSED");
+    fb_text_center(fb, cy - 11, "PAUSED");
     static const char *const opt[2] = { "RESUME", "QUIT" };
     for (int i = 0; i < 2; i++) {
-        int y = 30 + i * 7;
-        int x = (FB_W - fb_text_width(opt[i])) / 2;
+        int y = cy - 2 + i * 7;
+        int x = (fb->w - fb_text_width(opt[i])) / 2;
         fb_text(fb, x, y, opt[i]);
         if (i == s->pause_sel) {
             fb_text(fb, x - 8, y, ">");
@@ -263,37 +258,63 @@ static void render_pause(const game_state_t *s, fb_t *fb)
 static void render_over(const game_state_t *s, fb_t *fb)
 {
     char buf[12];
+    int cy = fb->h / 2;
     dialog(fb, 84, 36);
-    fb_text_center(fb, 17, "GAME OVER");
-    int x = (FB_W - fb_text_width("SCORE ") - fb_text_width(arcade_utoa(s->score, buf))) / 2;
-    fb_text(fb, fb_text(fb, x, 25, "SCORE "), 25, buf);
+    fb_text_center(fb, cy - 15, "GAME OVER");
+    int x = (fb->w - fb_text_width("SCORE ") - fb_text_width(arcade_utoa(s->score, buf))) / 2;
+    fb_text(fb, fb_text(fb, x, cy - 7, "SCORE "), cy - 7, buf);
     if (s->new_best && (s->frame / 15) % 2) {
-        fb_text_center(fb, 32, "NEW BEST!");
+        fb_text_center(fb, cy, "NEW BEST!");
     }
     if (s->mode_timer >= OVER_LOCKOUT) {
-        fb_text_center(fb, 40, "A AGAIN  B MENU");
+        fb_text_center(fb, cy + 8, "B1 AGAIN  B2 MENU");
     }
+}
+
+// Classic games sit in a frame with their name above and controls below
+#define CLASSIC_X ((SCREEN_W - FB_W) / 2)
+#define CLASSIC_Y 30
+
+static void classic_frame(const arcade_game_t *g, fb_t *fb)
+{
+    fb_pen(fb, 2);
+    fb_rect(fb, CLASSIC_X - 2, CLASSIC_Y - 2, FB_W + 4, FB_H + 4, false);
+    fb_pen(fb, 3);
+    fb_text_center_big(fb, 8, g->name, 2);
+    fb_pen(fb, 2);
+    for (int i = 0; i < 2; i++) {
+        if (g->hint[i]) {
+            fb_text_center(fb, CLASSIC_Y + FB_H + 8 + i * 9, g->hint[i]);
+        }
+    }
+    fb_view(fb, CLASSIC_X, CLASSIC_Y, FB_W, FB_H);
+    fb_pen(fb, 1);
 }
 
 void game_render(const game_state_t *s, fb_t *fb)
 {
     fb_clear(fb);
-    switch (s->mode) {
-    case MODE_MENU:
+    if (s->mode == MODE_MENU) {
         render_menu(s, fb);
-        break;
+        return;
+    }
+    const arcade_game_t *g = games[s->game];
+    fb_palette(fb, g->pal[0], g->pal[1], g->pal[2], g->pal[3]);
+    if (!g->full) {
+        classic_frame(g, fb);
+    }
+    g->render(s, fb);
+    fb_pen(fb, 1);
+    switch (s->mode) {
     case MODE_PLAY:
-        games[s->game]->render(s, fb);
         if (s->b_hold > 10 && s->b_hold < PAUSE_HOLD_FRAMES) {
-            fb_hline(fb, 0, FB_H - 1, FB_W * s->b_hold / PAUSE_HOLD_FRAMES);
+            fb_hline(fb, 0, fb->h - 1, fb->w * s->b_hold / PAUSE_HOLD_FRAMES);
         }
         break;
     case MODE_PAUSE:
-        games[s->game]->render(s, fb);
         render_pause(s, fb);
         break;
     case MODE_OVER:
-        games[s->game]->render(s, fb);
         render_over(s, fb);
         break;
     }

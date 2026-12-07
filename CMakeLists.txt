@@ -79,7 +79,6 @@ endfunction()
 
 set(GAME_DEMO_SRCS
     apps/game_demo/main.c
-    apps/game_demo/audio.c
     apps/game_demo/display.c
     apps/game_demo/input.c
     apps/game_demo/arcade/arcade.c
@@ -89,15 +88,20 @@ set(GAME_DEMO_SRCS
     apps/game_demo/arcade/breaker.c
     apps/game_demo/arcade/duel.c
     apps/game_demo/arcade/runner.c
+    apps/game_demo/arcade/cycles.c
+    apps/game_demo/arcade/arena.c
 )
 function(game_demo_app name sched)
     rtos_app(${name} ${GAME_DEMO_SRCS})
-    target_link_libraries(${name} PRIVATE rtos hardware_gpio hardware_spi hardware_pwm hardware_sync)
+    target_link_libraries(${name} PRIVATE rtos hardware_gpio hardware_spi hardware_adc hardware_sync)
     target_compile_definitions(${name} PRIVATE RTOS_MPU=1)
     target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/apps/game_demo
                                                ${CMAKE_CURRENT_LIST_DIR}/apps/game_demo/arcade)
     if(RTOS_EMU)
         target_compile_definitions(${name} PRIVATE RTOS_EMU)
+    else()
+        # GP0/GP1 are buttons 4 and 3 on the board; stdio stays on USB
+        pico_enable_stdio_uart(${name} 0)
     endif()
     rtos_use_scheduler(${name} ${sched})
 endfunction()

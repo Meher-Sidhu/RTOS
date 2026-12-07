@@ -4,7 +4,6 @@
 // game_render draws from a snapshot copy and must not touch game_update's globals
 
 #include <stdint.h>
-#include "audio.h"
 #include "display.h"
 #include "input.h"
 

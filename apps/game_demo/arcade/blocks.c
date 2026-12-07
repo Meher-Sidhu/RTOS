@@ -123,7 +123,6 @@ static void lock_piece(game_state_t *s)
         }
     }
     if (!n) {
-        audio_sfx(snd_drop);
         spawn(s);
         return;
     }
@@ -132,12 +131,7 @@ static void lock_piece(game_state_t *s)
     b->lines += (uint16_t)n;
     arcade_add_score(s, (uint32_t)clear_points[n] * (s->level + 1u));
     uint8_t level = (uint8_t)(b->lines / 8 > 15 ? 15 : b->lines / 8);
-    if (level != s->level) {
-        s->level = level;
-        audio_sfx(snd_level);
-    } else {
-        audio_sfx(n >= 3 ? snd_lines4 : snd_line);
-    }
+    s->level = level;
 }
 
 static void collapse(blocks_t *b)
@@ -162,7 +156,6 @@ static void try_rotate(blocks_t *b, uint8_t by)
         if (fits(b, b->piece, rot, b->px + kicks[i], b->py)) {
             b->rot = rot;
             b->px = (int8_t)(b->px + kicks[i]);
-            audio_sfx(snd_rotate);
             return;
         }
     }
@@ -301,4 +294,5 @@ static void render(const game_state_t *s, fb_t *fb)
     draw_piece(fb, b->next, 0, 86, 11, false);
 }
 
-const arcade_game_t game_blocks = { "BLOCK DROP", start, update, render };
+const arcade_game_t game_blocks = { "BLOCK DROP", start, update, render,
+    { COL_BLACK, COL_CYAN, COL_GREY, COL_CYAN }, false, { "STICK 1: MOVE  UP DROP  DOWN FAST", "B1/B2: ROTATE   HOLD B2: PAUSE" } };

@@ -1,6 +1,5 @@
 #include "display.h"
 
-#include <stdio.h>
 #include <string.h>
 #include "board.h"
 #include "io.h"
@@ -8,17 +7,34 @@
 #include "hardware/spi.h"
 #include "pico/stdlib.h"
 
-static void lcd_cmd(const uint8_t *c, size_t n)
+#define ROW_BYTES (SCREEN_W / 4)
+
+// ---- ST7735 driver ----
+
+static void lcd_write(bool data, const uint8_t *b, size_t n)
 {
-    gpio_put(PIN_LCD_DC, 0);
+    gpio_put(PIN_LCD_DC, data);
     gpio_put(PIN_LCD_CS, 0);
-    spi_write_blocking(spi0, c, n);
+    spi_write_blocking(LCD_SPI, b, n);
     gpio_put(PIN_LCD_CS, 1);
 }
 
+static void lcd_cmd(uint8_t cmd, const uint8_t *args, size_t n)
+{
+    lcd_write(false, &cmd, 1);
+    if (n) {
+        lcd_write(true, args, n);
+    }
+}
+
+#define MADCTL_MY  0x80
+#define MADCTL_MX  0x40
+#define MADCTL_MV  0x20
+#define MADCTL_BGR 0x08
+
 void display_init(void)
 {
-    spi_init(spi0, LCD_SPI_HZ);
+    spi_init(LCD_SPI, LCD_SPI_HZ);
     gpio_set_function(PIN_LCD_SCK, GPIO_FUNC_SPI);
     gpio_set_function(PIN_LCD_MOSI, GPIO_FUNC_SPI);
 
@@ -29,64 +45,187 @@ void display_init(void)
         gpio_put(outs[i], 1);
     }
 
-    // Runs before os_start(), so busy-waiting is fine
+    // Runs before os_start(), so sleeping is fine
     gpio_put(PIN_LCD_RST, 0);
-    sleep_us(10);
+    sleep_ms(10);
     gpio_put(PIN_LCD_RST, 1);
-    sleep_us(10);
+    sleep_ms(120);
 
-    static const uint8_t init[] = {
-        0xAE,             // display off
-        0xD5, 0x80,       // clock divide
-        0xA8, 0x3F,       // multiplex 64
-        0xD3, 0x00,       // offset 0
-        0x40,             // start line 0
-        0x8D, 0x14,       // charge pump on
-        0x20, 0x00,       // horizontal addressing
-        0xA1,             // segment remap
-        0xC8,             // COM scan descending
-        0xDA, 0x12,       // COM pins
-        0x81, 0xCF,       // contrast
-        0xD9, 0xF1,       // precharge
-        0xDB, 0x40,       // VCOMH
-        0xA4,             // resume from RAM
-        0xA6,             // normal (not inverted)
-        0xAF,             // display on
-    };
-    lcd_cmd(init, sizeof init);
+    lcd_cmd(0x01, NULL, 0);   // software reset
+    sleep_ms(150);
+    lcd_cmd(0x11, NULL, 0);   // sleep out
+    sleep_ms(120);
+
+    static const uint8_t frm[] = { 0x01, 0x2C, 0x2D, 0x01, 0x2C, 0x2D };
+    lcd_cmd(0xB1, frm, 3);    // frame rate, normal mode
+    lcd_cmd(0xB2, frm, 3);    // idle mode
+    lcd_cmd(0xB3, frm, 6);    // partial mode
+    static const uint8_t inv[] = { 0x07 };
+    lcd_cmd(0xB4, inv, 1);    // no column inversion
+    static const uint8_t p1[] = { 0xA2, 0x02, 0x84 }, p2[] = { 0xC5 }, p3[] = { 0x0A, 0x00 },
+                         p4[] = { 0x8A, 0x2A }, p5[] = { 0x8A, 0xEE }, vm[] = { 0x0E };
+    lcd_cmd(0xC0, p1, 3);
+    lcd_cmd(0xC1, p2, 1);
+    lcd_cmd(0xC2, p3, 2);
+    lcd_cmd(0xC3, p4, 2);
+    lcd_cmd(0xC4, p5, 2);
+    lcd_cmd(0xC5, vm, 1);
+    lcd_cmd(0x20, NULL, 0);   // inversion off
+
+    uint8_t madctl = LCD_ROTATE_180 ? (MADCTL_MX | MADCTL_MV) : (MADCTL_MY | MADCTL_MV);
+    if (LCD_BGR) {
+        madctl |= MADCTL_BGR;
+    }
+    lcd_cmd(0x36, &madctl, 1);
+    static const uint8_t colmod[] = { 0x05 };  // 16-bit colour
+    lcd_cmd(0x3A, colmod, 1);
+
+    static const uint8_t gp[] = { 0x02, 0x1c, 0x07, 0x12, 0x37, 0x32, 0x29, 0x2d,
+                                  0x29, 0x25, 0x2B, 0x39, 0x00, 0x01, 0x03, 0x10 };
+    static const uint8_t gn[] = { 0x03, 0x1d, 0x07, 0x06, 0x2E, 0x2C, 0x29, 0x2D,
+                                  0x2E, 0x2E, 0x37, 0x3F, 0x00, 0x00, 0x02, 0x10 };
+    lcd_cmd(0xE0, gp, sizeof gp);
+    lcd_cmd(0xE1, gn, sizeof gn);
+    lcd_cmd(0x13, NULL, 0);   // normal display on
+    sleep_ms(10);
+    lcd_cmd(0x29, NULL, 0);   // display on
+    sleep_ms(100);
+}
+
+static void lcd_window(int y0, int y1)
+{
+    uint8_t ca[4] = { 0, LCD_X_OFFSET, 0, (uint8_t)(LCD_X_OFFSET + SCREEN_W - 1) };
+    uint8_t ra[4] = { 0, (uint8_t)(LCD_Y_OFFSET + y0), 0, (uint8_t)(LCD_Y_OFFSET + y1) };
+    lcd_cmd(0x2A, ca, 4);
+    lcd_cmd(0x2B, ra, 4);
+    lcd_cmd(0x2C, NULL, 0);
+}
+
+// What the panel shows; only the render task flushes
+static uint8_t shown[SCREEN_W * SCREEN_H / 4];
+static bool shown_valid;
+
+static void send_rows(const fb_t *fb, int y0, int y1)
+{
+    static uint8_t line[SCREEN_W * 2];
+    uint8_t lut[4][2];
+    for (int c = 0; c < 4; c++) {
+        lut[c][0] = (uint8_t)(fb->pal[c] >> 8);
+        lut[c][1] = (uint8_t)fb->pal[c];
+    }
+    lcd_window(y0, y1);
+    gpio_put(PIN_LCD_DC, 1);
+    gpio_put(PIN_LCD_CS, 0);
+    for (int y = y0; y <= y1; y++) {
+        const uint8_t *src = &fb->px[y * ROW_BYTES];
+        uint8_t *o = line;
+        for (int i = 0; i < ROW_BYTES; i++) {
+            uint8_t b = src[i];
+            for (int k = 0; k < 4; k++, b >>= 2) {
+                *o++ = lut[b & 3][0];
+                *o++ = lut[b & 3][1];
+            }
+        }
+        spi_write_blocking(LCD_SPI, line, sizeof line);
+    }
+    gpio_put(PIN_LCD_CS, 1);
 }
 
 void display_flush(const fb_t *fb)
 {
-    static const uint8_t window[] = { 0x21, 0, FB_W - 1, 0x22, 0, FB_H / 8 - 1 };
-    lcd_cmd(window, sizeof window);
-    gpio_put(PIN_LCD_DC, 1);
-    gpio_put(PIN_LCD_CS, 0);
-    spi_write_blocking(spi0, fb->px, sizeof fb->px);
-    gpio_put(PIN_LCD_CS, 1);
+    static uint16_t last_pal[4];
+    if (memcmp(last_pal, fb->pal, sizeof last_pal) != 0) {
+        memcpy(last_pal, fb->pal, sizeof last_pal);
+        shown_valid = false;
+    }
+    int y = 0;
+    while (y < SCREEN_H) {
+        if (shown_valid && memcmp(&shown[y * ROW_BYTES], &fb->px[y * ROW_BYTES], ROW_BYTES) == 0) {
+            y++;
+            continue;
+        }
+        int y0 = y;
+        while (y < SCREEN_H &&
+               (!shown_valid || memcmp(&shown[y * ROW_BYTES], &fb->px[y * ROW_BYTES], ROW_BYTES) != 0)) {
+            y++;
+        }
+        send_rows(fb, y0, y - 1);
+    }
+    memcpy(shown, fb->px, sizeof shown);
+    shown_valid = true;
+}
+
+// ---- drawing ----
+
+void fb_view(fb_t *fb, int x, int y, int w, int h)
+{
+    fb->ox = (int16_t)x;
+    fb->oy = (int16_t)y;
+    fb->w = (int16_t)w;
+    fb->h = (int16_t)h;
+}
+
+void fb_view_full(fb_t *fb)
+{
+    fb_view(fb, 0, 0, SCREEN_W, SCREEN_H);
+}
+
+void fb_pen(fb_t *fb, uint8_t c)
+{
+    fb->pen = c & 3;
+}
+
+void fb_palette(fb_t *fb, uint16_t c0, uint16_t c1, uint16_t c2, uint16_t c3)
+{
+    fb->pal[0] = c0;
+    fb->pal[1] = c1;
+    fb->pal[2] = c2;
+    fb->pal[3] = c3;
 }
 
 void fb_clear(fb_t *fb)
 {
     memset(fb->px, 0, sizeof fb->px);
+    fb_view_full(fb);
+    fb->pen = 1;
+}
+
+static inline void put(fb_t *fb, int x, int y, uint8_t c)
+{
+    uint8_t *b = &fb->px[y * ROW_BYTES + (x >> 2)];
+    unsigned sh = (unsigned)(x & 3) * 2;
+    *b = (uint8_t)((*b & ~(3u << sh)) | ((unsigned)c << sh));
 }
 
 void fb_pixel(fb_t *fb, int x, int y, bool on)
 {
-    if ((unsigned)x >= FB_W || (unsigned)y >= FB_H) {
+    if ((unsigned)x >= (unsigned)fb->w || (unsigned)y >= (unsigned)fb->h) {
         return;
     }
-    uint8_t *b = &fb->px[(y >> 3) * FB_W + x];
-    uint8_t m = (uint8_t)(1u << (y & 7));
-    *b = on ? (uint8_t)(*b | m) : (uint8_t)(*b & ~m);
+    x += fb->ox;
+    y += fb->oy;
+    if ((unsigned)x >= SCREEN_W || (unsigned)y >= SCREEN_H) {
+        return;
+    }
+    put(fb, x, y, on ? fb->pen : 0);
+}
+
+uint8_t fb_get_color(const fb_t *fb, int x, int y)
+{
+    if ((unsigned)x >= (unsigned)fb->w || (unsigned)y >= (unsigned)fb->h) {
+        return 0;
+    }
+    x += fb->ox;
+    y += fb->oy;
+    if ((unsigned)x >= SCREEN_W || (unsigned)y >= SCREEN_H) {
+        return 0;
+    }
+    return (fb->px[y * ROW_BYTES + (x >> 2)] >> ((x & 3) * 2)) & 3;
 }
 
 bool fb_get(const fb_t *fb, int x, int y)
 {
-    if ((unsigned)x >= FB_W || (unsigned)y >= FB_H) {
-        return false;
-    }
-    return fb->px[(y >> 3) * FB_W + x] & (1u << (y & 7));
+    return fb_get_color(fb, x, y) != 0;
 }
 
 void fb_hline(fb_t *fb, int x, int y, int w)
@@ -151,19 +290,29 @@ static uint16_t glyph(char c)
 }
 #undef G
 
-int fb_text_ex(fb_t *fb, int x, int y, const char *s, bool on)
+int fb_text_big(fb_t *fb, int x, int y, const char *s, int scale, bool on)
 {
-    for (; *s; s++, x += 4) {
+    for (; *s; s++, x += 4 * scale) {
         uint16_t g = glyph(*s);
         for (int row = 0; row < 5; row++) {
             for (int col = 0; col < 3; col++) {
-                if (g & (1u << (14 - row * 3 - col))) {
-                    fb_pixel(fb, x + col, y + row, on);
+                if (!(g & (1u << (14 - row * 3 - col)))) {
+                    continue;
+                }
+                for (int j = 0; j < scale; j++) {
+                    for (int i = 0; i < scale; i++) {
+                        fb_pixel(fb, x + col * scale + i, y + row * scale + j, on);
+                    }
                 }
             }
         }
     }
     return x;
+}
+
+int fb_text_ex(fb_t *fb, int x, int y, const char *s, bool on)
+{
+    return fb_text_big(fb, x, y, s, 1, on);
 }
 
 int fb_text(fb_t *fb, int x, int y, const char *s)
@@ -179,7 +328,12 @@ int fb_text_width(const char *s)
 
 void fb_text_center(fb_t *fb, int y, const char *s)
 {
-    fb_text(fb, (FB_W - fb_text_width(s)) / 2, y, s);
+    fb_text(fb, (fb->w - fb_text_width(s)) / 2, y, s);
+}
+
+void fb_text_center_big(fb_t *fb, int y, const char *s, int scale)
+{
+    fb_text_big(fb, (fb->w - fb_text_width(s) * scale) / 2, y, s, scale, true);
 }
 
 void fb_clear_rect(fb_t *fb, int x, int y, int w, int h)
@@ -203,19 +357,24 @@ int fb_uint(fb_t *fb, int x, int y, uint32_t v)
     return fb_text(fb, x, y, &buf[i]);
 }
 
+// Whole screen at half resolution; colours 2 and 3 show as '#'
 void fb_dump(const fb_t *fb)
 {
     static const char shade[] = " .':";
-    char line[FB_W / 2 + 3];
+    char line[SCREEN_W / 2 + 3];
     line[0] = '|';
-    line[FB_W / 2 + 1] = '|';
-    line[FB_W / 2 + 2] = '\0';
-    for (int y = 0; y < FB_H; y += 2) {
-        for (int x = 0; x < FB_W; x += 2) {
-            int top = fb_get(fb, x, y) + fb_get(fb, x + 1, y);
-            int bot = fb_get(fb, x, y + 1) + fb_get(fb, x + 1, y + 1);
-            int idx = (top && bot) ? 3 : top ? 2 : bot ? 1 : 0;
-            line[1 + x / 2] = shade[idx];
+    line[SCREEN_W / 2 + 1] = '|';
+    line[SCREEN_W / 2 + 2] = '\0';
+    for (int y = 0; y < SCREEN_H; y += 2) {
+        for (int x = 0; x < SCREEN_W; x += 2) {
+            uint8_t c[4];
+            for (int k = 0; k < 4; k++) {
+                int px = x + (k & 1), py = y + (k >> 1);
+                c[k] = (fb->px[py * ROW_BYTES + (px >> 2)] >> ((px & 3) * 2)) & 3;
+            }
+            int top = c[0] || c[1], bot = c[2] || c[3];
+            bool hi = c[0] > 1 || c[1] > 1 || c[2] > 1 || c[3] > 1;
+            line[1 + x / 2] = hi ? '#' : shade[(top && bot) ? 3 : top ? 2 : bot ? 1 : 0];
         }
         os_printf("%s\n", line);
     }

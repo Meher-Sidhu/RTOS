@@ -88,11 +88,9 @@ static bool hit_brick(game_state_t *s)
         if (k->hard[row] & m) {
             k->hard[row] &= (uint16_t)~m;
             arcade_add_score(s, 5);
-            audio_sfx(snd_hard);
         } else {
             k->bricks[row] &= (uint16_t)~m;
             arcade_add_score(s, 10);
-            audio_sfx(snd_brick);
         }
         return true;
     }
@@ -116,7 +114,6 @@ static void lose_ball(game_state_t *s)
         arcade_game_over(s);
         return;
     }
-    audio_sfx(snd_life);
     k->stuck = 1;
     k->speed = 100;
 }
@@ -142,7 +139,6 @@ static void update(game_state_t *s, const input_t *in)
         if (in->pressed & BTN_A) {
             k->stuck = 0;
             set_angle(s, 2 + (int)arcade_rand_n(s, 4));
-            audio_sfx(snd_hit);
         }
         return;
     }
@@ -156,11 +152,9 @@ static void update(game_state_t *s, const input_t *in)
         if (k->bx < 0) {
             k->bx = -k->bx;
             k->vx = (int16_t)ax;
-            audio_sfx(snd_wall);
         } else if (k->bx > FP(FB_W - BALL)) {
             k->bx = (2 * FP(FB_W - BALL) - k->bx);
             k->vx = (int16_t)-ax;
-            audio_sfx(snd_wall);
         } else if (hit_brick(s)) {
             k->bx = (k->bx - sx);
             k->vx = (int16_t)-k->vx;
@@ -170,7 +164,6 @@ static void update(game_state_t *s, const input_t *in)
         if (k->by < FP(TOP)) {
             k->by = (2 * FP(TOP) - k->by);
             k->vy = (int16_t)ay;
-            audio_sfx(snd_wall);
         } else if (hit_brick(s)) {
             k->by = (k->by - sy);
             k->vy = (int16_t)-k->vy;
@@ -184,7 +177,6 @@ static void update(game_state_t *s, const input_t *in)
             if (k->speed < 140) k->speed += 2;
             set_angle(s, zone);
             k->by = FP(PADDLE_Y - BALL);
-            audio_sfx(snd_hit);
         }
         if (y >= FB_H) {
             lose_ball(s);
@@ -193,7 +185,6 @@ static void update(game_state_t *s, const input_t *in)
         if (cleared(k)) {
             s->level++;
             arcade_add_score(s, 100);
-            audio_sfx(snd_level);
             load_level(s);
             return;
         }
@@ -224,4 +215,5 @@ static void render(const game_state_t *s, fb_t *fb)
     }
 }
 
-const arcade_game_t game_breaker = { "BREAKER", start, update, render };
+const arcade_game_t game_breaker = { "BREAKER", start, update, render,
+    { COL_BLACK, COL_ORANGE, COL_GREY, COL_ORANGE }, false, { "STICK 1: PADDLE   B1: LAUNCH", "HOLD B2: PAUSE" } };

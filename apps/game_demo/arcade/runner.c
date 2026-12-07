@@ -71,7 +71,6 @@ static void update(game_state_t *s, const input_t *in)
     if (on_ground && (in->pressed & (BTN_A | BTN_UP))) {
         r->vy = JUMP_V;
         r->jumping = 1;
-        audio_sfx(snd_jump);
     }
     if (!on_ground) {
         if (r->jumping && !(in->held & (BTN_A | BTN_UP)) && r->vy > 256) {
@@ -92,9 +91,6 @@ static void update(game_state_t *s, const input_t *in)
         r->speed++;
     }
     uint32_t sc = r->dist >> 11;
-    if (sc / 100 > s->score / 100) {
-        audio_sfx(snd_move); // every 100 points
-    }
     s->score = sc > 65535 ? 65535 : (uint16_t)sc;
 
     // Carry the sub-pixel fraction via the distance counter
@@ -122,7 +118,6 @@ static void update(game_state_t *s, const input_t *in)
         if (bx + 1 < o->x + sh->w && o->x < bx + bw - 1 &&
             by + 1 < oy + sh->h && oy < by + bh - 1) {
             r->dying = 45;
-            audio_sfx(snd_life);
             return;
         }
     }
@@ -170,4 +165,5 @@ static void render(const game_state_t *s, fb_t *fb)
     }
 }
 
-const arcade_game_t game_runner = { "RUNNER", start, update, render };
+const arcade_game_t game_runner = { "RUNNER", start, update, render,
+    { COL_BLACK, COL_MAGENTA, COL_GREY, COL_MAGENTA }, false, { "B1 OR UP: JUMP   DOWN: DUCK", "HOLD B2: PAUSE" } };

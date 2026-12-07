@@ -1,4 +1,5 @@
-// First to 7 wins the match; each match win makes the CPU quicker
+// First to 7 wins the match; each match win makes the CPU quicker.
+// Paddles follow the sticks' Y axes; moving stick 2 hands the right paddle to player 2.
 
 #include <string.h>
 #include "arcade.h"
@@ -66,7 +67,6 @@ static void bounce(game_state_t *s, int16_t pad_y, int8_t dir)
     int32_t v = speed_now(d) + 16;
     if (v > 768) v = 768;
     launch(s, zone, dir, v);
-    audio_sfx(snd_hit);
 }
 
 static void point(game_state_t *s, bool player_scored)
@@ -75,10 +75,8 @@ static void point(game_state_t *s, bool player_scored)
     if (player_scored) {
         d->ps++;
         arcade_add_score(s, 10);
-        audio_sfx(snd_score);
     } else {
         d->cs++;
-        audio_sfx(snd_wall);
     }
     if (d->cs >= WIN) {
         arcade_game_over(s);
@@ -87,7 +85,6 @@ static void point(game_state_t *s, bool player_scored)
     if (d->ps >= WIN) {
         s->level++;
         arcade_add_score(s, 100);
-        audio_sfx(snd_level);
         d->ps = d->cs = 0;
     }
     serve(s, player_scored ? 1 : -1);
@@ -105,13 +102,18 @@ static void update(game_state_t *s, const input_t *in)
 {
     duel_t *d = &s->g.duel;
 
-    if (in->held & BTN_UP)   move_paddle(&d->py, -512);
-    if (in->held & BTN_DOWN) move_paddle(&d->py, 512);
-
-    int32_t target = d->vx > 0 ? d->by + FP(BALL / 2) - FP(PAD_H / 2) + FP(d->aim)
-                               : FP(TOP + (FB_H - TOP - PAD_H) / 2);
-    int32_t diff = target - d->cy, step = cpu_speed(s);
-    move_paddle(&d->cy, diff > step ? step : diff < -step ? -step : diff);
+    move_paddle(&d->py, in->y1 * 4); // up to ~2 px per frame
+    if (!d->p2 && (in->held & (BTN_UP2 | BTN_DOWN2))) {
+        d->p2 = 1;
+    }
+    if (d->p2) {
+        move_paddle(&d->cy, in->y2 * 4);
+    } else {
+        int32_t target = d->vx > 0 ? d->by + FP(BALL / 2) - FP(PAD_H / 2) + FP(d->aim)
+                                   : FP(TOP + (FB_H - TOP - PAD_H) / 2);
+        int32_t diff = target - d->cy, step = cpu_speed(s);
+        move_paddle(&d->cy, diff > step ? step : diff < -step ? -step : diff);
+    }
 
     if (d->serve_wait) {
         if (--d->serve_wait == 0) {
@@ -168,6 +170,7 @@ static void render(const game_state_t *s, fb_t *fb)
     }
     fb_text(fb, FB_W / 2 - 8, 10, arcade_utoa(d->ps, buf));
     fb_text(fb, FB_W / 2 + 6, 10, arcade_utoa(d->cs, buf));
+    fb_text(fb, FB_W - 12, 10, d->p2 ? "P2" : "CPU");
 
     fb_rect(fb, PX, d->py >> 8, PAD_W, PAD_H, true);
     fb_rect(fb, CX, d->cy >> 8, PAD_W, PAD_H, true);
@@ -176,4 +179,5 @@ static void render(const game_state_t *s, fb_t *fb)
     }
 }
 
-const arcade_game_t game_duel = { "PADDLE DUEL", start, update, render };
+const arcade_game_t game_duel = { "PADDLE DUEL", start, update, render,
+    { COL_BLACK, COL_WHITE, COL_GREY, COL_MAGENTA }, false, { "STICK 1: PADDLE  STICK 2: JOIN P2", "HOLD B2: PAUSE" } };

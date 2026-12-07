@@ -192,9 +192,6 @@ static void update(game_state_t *s, const input_t *in)
                 dot_clear(m, tx, ty);
                 m->dots_left--;
                 arcade_add_score(s, 1);
-                if ((m->dots_left & 3) == 0) {
-                    audio_sfx(snd_move);
-                }
             }
             if (p->want != DIR_NONE && open_tile(tx + dir_dx[p->want], ty + dir_dy[p->want])) {
                 p->dir = p->want;
@@ -208,7 +205,6 @@ static void update(game_state_t *s, const input_t *in)
     if (m->dots_left == 0) {
         s->level++;
         arcade_add_score(s, 100);
-        audio_sfx(snd_level);
         fill_dots(m);
         m->flashes = 3;
         reset_positions(m);
@@ -220,7 +216,6 @@ static void update(game_state_t *s, const input_t *in)
         m->stun = FLASH_FRAMES;
         m->stun_mask = (1u << MAZE_CHASERS) - 1;
         m->combo = 0;
-        audio_sfx(snd_flash);
     }
     if (m->stun && --m->stun == 0) {
         m->stun_mask = 0;
@@ -252,11 +247,9 @@ static void update(game_state_t *s, const input_t *in)
             place(c, chaser_home[i], DIR_UP);
             arcade_add_score(s, 50u << m->combo);
             m->combo++;
-            audio_sfx(snd_score);
         } else {
             s->lives--;
             m->dying = 60;
-            audio_sfx(snd_life);
             return;
         }
     }
@@ -329,4 +322,5 @@ static void render(const game_state_t *s, fb_t *fb)
     }
 }
 
-const arcade_game_t game_maze = { "MAZE RUN", start, update, render };
+const arcade_game_t game_maze = { "MAZE RUN", start, update, render,
+    { COL_BLACK, COL_YELLOW, COL_BLUE, COL_YELLOW }, false, { "STICK 1: MOVE   B1: FLASH", "HOLD B2: PAUSE" } };

@@ -1,4 +1,4 @@
-// Five periodic unprivileged tasks around a pluggable game; priorities are rate-monotonic
+// Four periodic unprivileged tasks around a pluggable game; priorities are rate-monotonic
 
 #include <stdio.h>
 #include <string.h>
@@ -8,7 +8,6 @@
 #include "sync.h"
 #include "task_api.h"
 
-#include "audio.h"
 #include "display.h"
 #include "game.h"
 #include "input.h"
@@ -17,7 +16,6 @@
 #define RTOS_SCHED_NAME "unknown"
 #endif
 
-#define AUDIO_PERIOD_MS    2
 #define INPUT_PERIOD_MS    5
 #define GAME_PERIOD_MS     16
 #define RENDER_PERIOD_MS   33
@@ -47,9 +45,8 @@ typedef struct {
     uint32_t start;
 } job_stats_t;
 
-enum { T_AUDIO, T_INPUT, T_GAME, T_RENDER, T_COUNT };
+enum { T_INPUT, T_GAME, T_RENDER, T_COUNT };
 static job_stats_t stats[T_COUNT] = {
-    [T_AUDIO] = { .name = "audio" },
     [T_INPUT] = { .name = "input" },
     [T_GAME] = { .name = "game" },
     [T_RENDER] = { .name = "render" },
@@ -88,17 +85,6 @@ static void state_snapshot(game_state_t *out)
     os_mutex_lock(&state_lock, OS_WAIT_FOREVER);
     *out = shared_state;
     os_mutex_unlock(&state_lock);
-}
-
-static void audio_task(void *arg)
-{
-    job_stats_t *st = arg;
-    for (;;) {
-        job_begin(st);
-        audio_update(AUDIO_PERIOD_MS);
-        job_end(st);
-        task_wait_next_period();
-    }
 }
 
 static void input_task(void *arg)
@@ -163,7 +149,7 @@ static void print_stats(uint32_t elapsed_ms)
 static const char *check(uint32_t elapsed_ms)
 {
     static const uint32_t period[T_COUNT] = {
-        AUDIO_PERIOD_MS, INPUT_PERIOD_MS, GAME_PERIOD_MS, RENDER_PERIOD_MS,
+        INPUT_PERIOD_MS, GAME_PERIOD_MS, RENDER_PERIOD_MS,
     };
     for (int i = 0; i < T_COUNT; i++) {
         const job_stats_t *s = &stats[i];
@@ -231,15 +217,13 @@ int main(void)
     printf("\ngame demo, sched %s\n", RTOS_SCHED_NAME);
 
     input_init();
-    audio_init();
     display_init();
     game_init(&shared_state);
 
     os_init();
-    stats[T_AUDIO].id  = spawn(audio_task,  &stats[T_AUDIO],  "audio",  5, AUDIO_PERIOD_MS, PWM_BASE, 14);
-    stats[T_INPUT].id  = spawn(input_task,  &stats[T_INPUT],  "input",  4, INPUT_PERIOD_MS, 0, 0);
+    stats[T_INPUT].id  = spawn(input_task,  &stats[T_INPUT],  "input",  4, INPUT_PERIOD_MS, ADC_BASE, 14);
     stats[T_GAME].id   = spawn(game_task,   &stats[T_GAME],   "game",   3, GAME_PERIOD_MS, 0, 0);
-    stats[T_RENDER].id = spawn(render_task, &stats[T_RENDER], "render", 2, RENDER_PERIOD_MS, SPI0_BASE, 14);
+    stats[T_RENDER].id = spawn(render_task, &stats[T_RENDER], "render", 2, RENDER_PERIOD_MS, SPI1_BASE, 14);
     spawn(monitor_task, NULL, "monitor", 1, MONITOR_PERIOD_MS, 0, 0);
     if (os_stdout_server_start(1) < 0) {
         printf("RTOS_TEST FAIL could not start the stdout server\n");
