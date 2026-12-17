@@ -9,6 +9,7 @@
 #define TASK_LEVEL_PRIVILEGED     0u
 #define TASK_LEVEL_UNPRIVILEGED   1u
 #define SYSTICK_RELOAD            (125000u - 1u) /* 1 ms @ 125 MHz */
+extern volatile uint32_t switch_count; // for demo
 
 #define HW32_REG(addr) (*((volatile uint32_t *)(addr)))
 

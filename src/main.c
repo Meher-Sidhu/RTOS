@@ -1,19 +1,55 @@
 #include "rtos.h"
 #ifdef PICO_BUILD
 #include "pico/stdlib.h"
-#define RUN_FOREVER 1   /* preemptive tasks must never return */
-#else
-#define RUN_FOREVER 0
 #endif
 
-static void delay(void) { for (volatile int i = 0; i < 2000000; i++); }
+static void delay(void) { for (volatile int i = 0; i < 200; i++); }
 
-// code functions
-void code1 (void) { do { printf ("This is code for task 1, priority 1\n"); if (RUN_FOREVER) delay(); } while (RUN_FOREVER); }
-void code2 (void) { do { printf ("This is code for task 2, priority 2\n"); if (RUN_FOREVER) delay(); } while (RUN_FOREVER); }
-void code3 (void) { do { printf ("This is code for task 3, priority 3\n"); if (RUN_FOREVER) delay(); } while (RUN_FOREVER); }
+// code functions for cooperative 
+void code1 (void)  { printf ("This is code for task 1, priority 1\n"); }
+void code2 (void) { printf ("This Sis code for task 2, priority 2\n"); }
+void code3 (void)  { printf ("This is code for task 3, priority 3\n"); }
+
+// for non cooperative context switching demo 
+#ifdef PICO_BUILD
+#include "context_switch.h"s
+#include "hardware/sync.h"
+
+static void demo_task(int n)
+{
+    unsigned step = 0;
+    for (;;) {
+        printf("[task %d] step %u START | core %u | switches %lu\n",
+               n, step, (unsigned)get_core_num(), (unsigned long)switch_count);
+        delay();   /* long busy loop: never yields, never sleeps */
+        printf("[task %d] step %u END   | core %u | switches %lu\n",
+               n, step, (unsigned)get_core_num(), (unsigned long)switch_count);
+        step++;
+    }
+}
+static void d1(void) { demo_task(1); }
+static void d2(void) { demo_task(2); }
+static void d3(void) { demo_task(3); }
+
+static void run_preemptive_demo(void)
+{
+    static Task arr[MAX_TASKS];
+    static Stack list;
+    initialise(&list, arr, MAX_TASKS);
+    Create(1, d1, &list);
+    Create(2, d2, &list);
+    Create(3, d3, &list);
+    printf("\n=== PREEMPTIVE DEMO: 3 tasks, 1 core ===\n");
+    non_cooperative_context_switch(&list);   /* never returns */
+}
+#endif
+/////
+
 
 int main (void) {
+
+    printf("RUN_FOREVER = %d\n");
+
 #ifdef PICO_BUILD
     stdio_init_all();
     sleep_ms(2000); /* let USB serial enumerate */
@@ -47,14 +83,29 @@ int main (void) {
 
     print(&task_list);
 
-#ifdef PICO_BUILD
-    non_cooperative_context_switch(&task_list);   /* never returns */
-#else
     Stack fault_stack;
     Task fault_arr[max_task];
     initialise(&fault_stack, fault_arr, max_task);
+    printf("\n=== COOPERATIVE DEMO ===\n");
     cooperative_context_switch(&task_list, &fault_stack);
     printf("faulted tasks: %d\n", count(&fault_stack));
+
+
+#ifdef PICO_BUILD
+    run_preemptive_demo();
+    printf("ERROR: preemptive scheduler did NOT start (run_preemptive_demo returned)\n");
+    while (1) { sleep_ms(1000); printf("preemptive demo failed to run\n"); }
 #endif
     return 0;
+
 }
+
+
+// int main(void) {
+//     stdio_init_all();
+//     while (1) {
+//         printf("hello\n");
+//         sleep_ms(500);
+//     }
+// }
+

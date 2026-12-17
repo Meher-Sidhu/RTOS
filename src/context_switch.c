@@ -1,5 +1,5 @@
 /* Preemptive round-robin context switching for Cortex-M0+ (RP2040), GCC syntax.
-   Single core only. Compiled only for the Pico build. */
+   Single core only. Compiled only for the Pico build. */ 
 #ifdef PICO_BUILD
 #include "rtos.h"
 #include "context_switch.h"
@@ -10,6 +10,7 @@
 #define SCB_ICSR  0xE000ED04u
 #define SCB_SHPR3 0xE000ED20u
 #define ICSR_PENDSVSET (1u << 28)
+volatile uint32_t switch_count = 0;
 
 static uint64_t task_stack[MAX_TASKS][TASK_STACK_WORDS];
 static Task *os_tasks[MAX_TASKS];
@@ -154,6 +155,7 @@ void isr_systick(void)
 {
     next_task = (curr_task + 1) % num_tasks;
     if (curr_task != next_task) {
+        switch_count++;   // for demo
         HW32_REG(SCB_ICSR) = ICSR_PENDSVSET;
     }
 }
@@ -168,6 +170,8 @@ void non_cooperative_context_switch(Stack *mainstack)
     }
     if (num_tasks == 0) return;
     OS_Init();
+    printf("non_cooperative_context_switch(): %u tasks, SysTick preemption ON\n",
+           (unsigned)num_tasks);
     while (1);   /* not reached */
 }
 #endif /* PICO_BUILD */
