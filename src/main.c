@@ -3,7 +3,7 @@
 #include "pico/stdlib.h"
 #endif
 
-static void delay(void) { for (volatile int i = 0; i < 200; i++); }
+static void delay(void) { for (volatile int i = 0; i < 20000; i++); }
 
 // code functions for cooperative 
 void code1 (void)  { printf ("This is code for task 1, priority 1\n"); }
@@ -12,24 +12,24 @@ void code3 (void)  { printf ("This is code for task 3, priority 3\n"); }
 
 // for non cooperative context switching demo 
 #ifdef PICO_BUILD
-#include "context_switch.h"s
+#include "context_switch.h"
 #include "hardware/sync.h"
 
-static void demo_task(int n)
+static void demo_task(int n, int delay_amt)
 {
     unsigned step = 0;
     for (;;) {
         printf("[task %d] step %u START | core %u | switches %lu\n",
                n, step, (unsigned)get_core_num(), (unsigned long)switch_count);
-        delay();   /* long busy loop: never yields, never sleeps */
+        sleep_ms(delay_amt);   /* long busy loop: never yields, never sleeps */
         printf("[task %d] step %u END   | core %u | switches %lu\n",
                n, step, (unsigned)get_core_num(), (unsigned long)switch_count);
         step++;
     }
 }
-static void d1(void) { demo_task(1); }
-static void d2(void) { demo_task(2); }
-static void d3(void) { demo_task(3); }
+static void d1(void) { demo_task(1,30); }
+static void d2(void) { demo_task(2,30); }
+static void d3(void) { demo_task(3,30); }
 
 static void run_preemptive_demo(void)
 {
@@ -68,8 +68,8 @@ int main (void) {
     printf(" second last to top id %d\n",(task_list.top - 1)->id);
     printf("base id %d\n",(task_list.base)->id);
 
-    Destroy(3,&task_list);
-    print(&task_list);
+    //Destroy(3,&task_list);
+    //print(&task_list);
 
     suspend(1,&task_list);
     Task task = pop(&task_list);

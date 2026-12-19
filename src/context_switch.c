@@ -71,7 +71,7 @@ void OS_Start(void)
         Task_Init(i, (uint32_t)os_tasks[i]->code & ~1u,
                   ((uint32_t)task_stack[i]) + sizeof(task_stack[i]) - 16*4,
                   TASK_LEVEL_UNPRIVILEGED);
-    }
+    } 
 
     /* PendSV lowest priority, SysTick higher */
     HW32_REG(SCB_SHPR3) = (0xC0u << 16) | (0x40u << 24);
@@ -151,16 +151,16 @@ void __attribute__((naked)) isr_pendsv(void)
     );
 }
 
-void isr_systick(void)
-{
-    next_task = (curr_task + 1) % num_tasks;
-    if (curr_task != next_task) {
-        switch_count++;   // for demo
-        HW32_REG(SCB_ICSR) = ICSR_PENDSVSET;
-    }
-}
+// void isr_systick(void)
+// {
+//     next_task = (curr_task + 1) % num_tasks;
+//     if (curr_task != next_task) {
+//         switch_count++;   // for demo
+//         HW32_REG(SCB_ICSR) = ICSR_PENDSVSET;
+//     }
+// }
 
-/* Takes the ready tasks from the priority stack (highest priority first) and starts preemptive RR. */
+// scheduler
 void non_cooperative_context_switch(Stack *mainstack)
 {
     num_tasks = 0;
@@ -174,4 +174,41 @@ void non_cooperative_context_switch(Stack *mainstack)
            (unsigned)num_tasks);
     while (1);   /* not reached */
 }
+
+
+
+// priority based scheduler isr 
+
+
+#define PERIOD_TICKS 1000   /* 1000 SysTick calls = 1 s at 1 ms per tick */
+
+void isr_systick(void)
+{
+    static uint32_t tick = 0;            /* position inside the current period */
+
+    uint32_t remaining = PERIOD_TICKS;   /* ticks not yet handed out */
+    uint32_t start     = 0;              /* where the current task's window begins */
+    uint32_t chosen    = num_tasks - 1;
+
+    /* os_tasks[0] = highest priority ... os_tasks[num_tasks-1] = lowest */
+    for (uint32_t i = 0; i < num_tasks; i++) {
+        /* half of what is left; the last task takes all of the remainder */
+        uint32_t share = (i == num_tasks - 1) ? remaining : remaining / 2;
+
+        if (tick < start + share) { chosen = i; break; }
+
+        start     += share;
+        remaining -= share;
+    }
+
+    if (++tick >= PERIOD_TICKS) tick = 0;
+
+    next_task = chosen;
+    if (curr_task != next_task) {
+        switch_count++;
+        HW32_REG(SCB_ICSR) = ICSR_PENDSVSET;
+    }
+}
+
+
 #endif /* PICO_BUILD */

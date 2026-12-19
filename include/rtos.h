@@ -8,9 +8,10 @@
 #define CRASH_SIGNATURE 0xDEADEEEE
 #define NUM_CORES 2
 
-typedef enum state {
+typedef enum {
     RUNNING, READY, BLOCKED, FAULTED
 } state;
+
 
 typedef struct {
     int id;
